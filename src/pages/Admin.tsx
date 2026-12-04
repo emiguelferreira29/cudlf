@@ -18,6 +18,7 @@ export default function Admin() {
   const [novoUserSenha, setNovoUserSenha] = useState('');
   const [novoUserPerfil, setNovoUserPerfil] = useState('treinador');
   const [novoUserAcesso, setNovoUserAcesso] = useState(true);
+  const [novoUserAcessoTatica, setNovoUserAcessoTatica] = useState(false);
   const [editandoUser, setEditandoUser] = useState<string | null>(null);
 
   const [novoNumero, setNovoNumero] = useState('');
@@ -42,7 +43,10 @@ export default function Admin() {
   const carregarDados = () => { fetchUsers(); fetchAtletas(); fetchEventos(); };
 
   const fetchUsers = async () => {
-    const { data } = await supabase.from('utilizadores').select('id, username, perfil, nome, acesso_relatorios, atleta_id, ultimo_login').order('nome');
+    const { data } = await supabase
+      .from('utilizadores')
+      .select('id, username, perfil, nome, acesso_relatorios, acesso_tatica, atleta_id, ultimo_login')
+      .order('nome');
     if (data) setUtilizadores(data as Utilizador[]);
   };
 
@@ -85,7 +89,7 @@ export default function Admin() {
       alert('Credenciais atualizadas com sucesso!');
     } else {
       if (!senhaFinal) return alert('Insira uma palavra-passe inicial.');
-      const { error } = await supabase.from('utilizadores').insert([{ username: usernameFinal, senha: senhaFinal, perfil: 'atleta', nome: atletaAcesso.nome, atleta_id: atletaAcesso.id, acesso_relatorios: false }]);
+      const { error } = await supabase.from('utilizadores').insert([{ username: usernameFinal, senha: senhaFinal, perfil: 'atleta', nome: atletaAcesso.nome, atleta_id: atletaAcesso.id, acesso_relatorios: false, acesso_tatica: false }]);
       if (error) return alert('Erro ao criar conta: ' + error.message);
       alert('Acesso criado com sucesso!');
     }
@@ -94,7 +98,13 @@ export default function Admin() {
 
   const salvarUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    const dados: any = { username: novoUserUsername, perfil: novoUserPerfil, nome: novoUserNome, acesso_relatorios: novoUserAcesso };
+    const dados: any = {
+      username: novoUserUsername,
+      perfil: novoUserPerfil,
+      nome: novoUserNome,
+      acesso_relatorios: novoUserAcesso,
+      acesso_tatica: novoUserAcessoTatica
+    };
     if (novoUserSenha) dados.senha = novoUserSenha;
     
     if (editandoUser) {
@@ -108,10 +118,29 @@ export default function Admin() {
     limparFormUser(); fetchUsers();
   };
 
-  const iniciarEdicaoUser = (u: Utilizador) => { setEditandoUser(u.id); setNovoUserNome(u.nome); setNovoUserUsername(u.username); setNovoUserPerfil(u.perfil); setNovoUserAcesso(u.acesso_relatorios ?? false); setNovoUserSenha(''); };
-  const limparFormUser = () => { setEditandoUser(null); setNovoUserNome(''); setNovoUserUsername(''); setNovoUserSenha(''); setNovoUserPerfil('treinador'); setNovoUserAcesso(true); };
+  const iniciarEdicaoUser = (u: Utilizador) => {
+    setEditandoUser(u.id);
+    setNovoUserNome(u.nome);
+    setNovoUserUsername(u.username);
+    setNovoUserPerfil(u.perfil);
+    setNovoUserAcesso(u.acesso_relatorios ?? false);
+    setNovoUserAcessoTatica(u.acesso_tatica ?? false);
+    setNovoUserSenha('');
+  };
+
+  const limparFormUser = () => {
+    setEditandoUser(null);
+    setNovoUserNome('');
+    setNovoUserUsername('');
+    setNovoUserSenha('');
+    setNovoUserPerfil('treinador');
+    setNovoUserAcesso(true);
+    setNovoUserAcessoTatica(false);
+  };
+
   const removerUser = async (id: string) => { if (window.confirm('Eliminar utilizador permanentemente?')) { await supabase.from('utilizadores').delete().eq('id', id); fetchUsers(); } };
   const alternarAcessoRelatorio = async (id: string, estadoAtual: boolean) => { await supabase.from('utilizadores').update({ acesso_relatorios: !estadoAtual }).eq('id', id); fetchUsers(); };
+  const alternarAcessoTatica = async (id: string, estadoAtual: boolean) => { await supabase.from('utilizadores').update({ acesso_tatica: !estadoAtual }).eq('id', id); fetchUsers(); };
 
   const salvarAtleta = async (e: React.FormEvent) => {
     e.preventDefault(); setSalvandoAtleta(true); let urlFinal = novaFoto; 
@@ -267,7 +296,14 @@ export default function Admin() {
               <option value="admin">Administrador</option>
             </select>
           </div>
-          <div style={{ flex: '1 1 100%' }}><label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.9em', color: '#334155', cursor: 'pointer' }}><input type="checkbox" checked={novoUserAcesso} onChange={(e) => setNovoUserAcesso(e.target.checked)} /> Dar acesso a Relatórios</label></div>
+          <div style={{ flex: '1 1 100%', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.9em', color: '#334155', cursor: 'pointer' }}>
+              <input type="checkbox" checked={novoUserAcesso} onChange={(e) => setNovoUserAcesso(e.target.checked)} /> Dar acesso a Relatórios
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.9em', color: '#334155', cursor: 'pointer' }}>
+              <input type="checkbox" checked={novoUserAcessoTatica} onChange={(e) => setNovoUserAcessoTatica(e.target.checked)} /> Dar acesso ao Quadro Tático
+            </label>
+          </div>
           <div style={{ display: 'flex', gap: '10px' }}>
             <button type="submit" style={{ padding: '8px 15px', backgroundColor: editandoUser ? '#f59e0b' : '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', height: '35px' }}>{editandoUser ? 'Atualizar Utilizador' : 'Adicionar Utilizador'}</button>
             {editandoUser && <button type="button" onClick={limparFormUser} style={{ padding: '8px 15px', backgroundColor: '#64748b', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer', height: '35px' }}>Cancelar</button>}
@@ -276,12 +312,32 @@ export default function Admin() {
         
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.9em' }}>
-            <thead><tr><th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>Nome</th><th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569', textAlign: 'center' }}>Vê Relatórios?</th><th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>Ações</th></tr></thead>
+            <thead>
+              <tr>
+                <th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>Nome</th>
+                <th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569', textAlign: 'center' }}>Vê Relatórios?</th>
+                <th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569', textAlign: 'center' }}>Quadro Tático?</th>
+                <th style={{ padding: '8px', borderBottom: '2px solid #e2e8f0', color: '#475569' }}>Ações</th>
+              </tr>
+            </thead>
             <tbody>
               {utilizadores.filter(u => u.perfil !== 'atleta').map(u => (
                 <tr key={u.id}>
                   <td style={{ padding: '8px', borderBottom: '1px solid #f1f5f9', whiteSpace: 'nowrap' }}>{u.nome} <span style={{ fontSize: '0.8em', color: '#94a3b8' }}>({u.perfil})</span></td>
-                  <td style={{ padding: '8px', borderBottom: '1px solid #f1f5f9', textAlign: 'center' }}><button onClick={() => alternarAcessoRelatorio(u.id, u.acesso_relatorios ?? false)} style={{ ...btnAcao, backgroundColor: (u.acesso_relatorios ?? false) ? '#dcfce7' : '#fee2e2', color: (u.acesso_relatorios ?? false) ? '#16a34a' : '#ef4444', fontWeight: 'bold', border: `1px solid ${(u.acesso_relatorios ?? false) ? '#bbf7d0' : '#fecaca'}` }}>{(u.acesso_relatorios ?? false) ? 'Sim (Desativar)' : 'Não (Ativar)'}</button></td>
+                  <td style={{ padding: '8px', borderBottom: '1px solid #f1f5f9', textAlign: 'center' }}>
+                    <button onClick={() => alternarAcessoRelatorio(u.id, u.acesso_relatorios ?? false)} style={{ ...btnAcao, backgroundColor: (u.acesso_relatorios ?? false) ? '#dcfce7' : '#fee2e2', color: (u.acesso_relatorios ?? false) ? '#16a34a' : '#ef4444', fontWeight: 'bold', border: `1px solid ${(u.acesso_relatorios ?? false) ? '#bbf7d0' : '#fecaca'}` }}>
+                      {(u.acesso_relatorios ?? false) ? 'Sim (Desativar)' : 'Não (Ativar)'}
+                    </button>
+                  </td>
+                  <td style={{ padding: '8px', borderBottom: '1px solid #f1f5f9', textAlign: 'center' }}>
+                    {u.perfil === 'admin' ? (
+                      <span style={{ fontSize: '0.85em', color: '#16a34a', fontWeight: 'bold' }}>Sim (Admin)</span>
+                    ) : (
+                      <button onClick={() => alternarAcessoTatica(u.id, u.acesso_tatica ?? false)} style={{ ...btnAcao, backgroundColor: (u.acesso_tatica ?? false) ? '#dcfce7' : '#fee2e2', color: (u.acesso_tatica ?? false) ? '#16a34a' : '#ef4444', fontWeight: 'bold', border: `1px solid ${(u.acesso_tatica ?? false) ? '#bbf7d0' : '#fecaca'}` }}>
+                        {(u.acesso_tatica ?? false) ? 'Sim (Desativar)' : 'Não (Ativar)'}
+                      </button>
+                    )}
+                  </td>
                   <td style={{ padding: '8px', borderBottom: '1px solid #f1f5f9', display: 'flex', gap: '5px' }}>
                     <button onClick={() => iniciarEdicaoUser(u)} style={{ ...btnAcao, backgroundColor: '#fef3c7', color: '#d97706' }}>Editar</button>
                     {u.perfil !== 'admin' && <button onClick={() => removerUser(u.id)} style={{ ...btnAcao, backgroundColor: '#fee2e2', color: '#ef4444' }}>Remover</button>}

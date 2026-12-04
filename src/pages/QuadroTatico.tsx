@@ -215,7 +215,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setModo(plano.tipo);
     setNotas(plano.notas || '');
 
-    // Compatibilidade com planos antigos (frames) e novos (tokens/setas diretos)
     const tokensCarregados = plano.dados.tokens ?? plano.dados.frames?.[0]?.tokens ?? criarTokensIniciais();
     const setasCarregadas = plano.dados.setas ?? plano.dados.frames?.[0]?.setas ?? [];
 
@@ -255,7 +254,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return '';
 
-    // Relvado com faixas
     ctx.fillStyle = '#15803d';
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = 'rgba(255,255,255,0.04)';
@@ -268,7 +266,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const px = (x: number) => (x / 100) * w;
     const py = (y: number) => (y / 100) * h;
 
-    // Linhas do campo
     ctx.strokeStyle = 'rgba(255,255,255,0.88)';
     ctx.lineWidth = 3.5;
     ctx.strokeRect(px(2), py(3), px(96), py(94));
@@ -301,7 +298,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.fill();
     }
 
-    // Setas
     setas.forEach((s) => {
       const x1 = px(s.x1);
       const y1 = py(s.y1);
@@ -331,7 +327,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.restore();
     });
 
-    // Peças (Atletas, Adversários, Bola, Cones)
     tokens.forEach((t) => {
       const cx = px(t.x);
       const cy = py(t.y);
@@ -515,26 +510,20 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setTokens((prev) => prev.filter((t) => t.id !== tokenId));
   };
 
+  // Define o esquema tático sem adicionar jogadoras automaticamente; reorganiza apenas quem já está em campo
   const aplicarFormacaoF9 = (nomeFormacao: string) => {
     setFormacao(nomeFormacao);
     const coords = FORMACOES_F9[nomeFormacao];
     if (!coords) return;
 
     const atletasNoCampo = atletasOrdenadas.filter((a) => atletasEmCampoIds.includes(a.id));
-    const listaBase =
-      atletasNoCampo.length > 0
-        ? atletasNoCampo
-        : convocadasIds.length > 0
-        ? atletasOrdenadas.filter((a) => convocadasIds.includes(a.id))
-        : atletasOrdenadas.slice(0, 9);
+    if (atletasNoCampo.length === 0) return;
 
-    if (listaBase.length === 0) return;
+    const gr = atletasNoCampo.find((a) => a.posicao === 'Guarda-Redes');
+    const restantes = atletasNoCampo.filter((a) => a.id !== gr?.id);
+    const ordenadas = gr ? [gr, ...restantes] : atletasNoCampo;
 
-    const gr = listaBase.find((a) => a.posicao === 'Guarda-Redes');
-    const restantes = listaBase.filter((a) => a.id !== gr?.id);
-    const noveTitulares = gr ? [gr, ...restantes].slice(0, 9) : listaBase.slice(0, 9);
-
-    const novosTokensAtletas: Token[] = noveTitulares.map((a, idx) => {
+    const novosTokensAtletas: Token[] = ordenadas.map((a, idx) => {
       const slotIdx = gr ? idx : Math.min(idx + 1, coords.length - 1);
       const isGr = a.posicao === 'Guarda-Redes';
       return {

@@ -19,6 +19,7 @@ export interface Utilizador {
   perfil: string;
   nome: string;
   acesso_relatorios?: boolean;
+  acesso_tatica?: boolean;
   atleta_id?: string;
   ultimo_login?: string;
 }

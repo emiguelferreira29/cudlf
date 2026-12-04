@@ -63,7 +63,10 @@ export default function App() {
           if (view === 'relatorio' && !['admin', 'diretor'].includes(data.perfil) && !data.acesso_relatorios) {
             irParaDashboard();
           }
-          if (['admin', 'diplomas', 'tatica'].includes(view) && data.perfil !== 'admin') {
+          if (view === 'tatica' && data.perfil !== 'admin' && !data.acesso_tatica) {
+            irParaDashboard();
+          }
+          if (['admin', 'diplomas'].includes(view) && data.perfil !== 'admin') {
             irParaDashboard();
           }
         }
@@ -147,6 +150,7 @@ export default function App() {
   });
 
   const podeVerRelatorios = ['admin', 'diretor'].includes(user.perfil) || user.acesso_relatorios;
+  const podeVerTatica = user.perfil === 'admin' || user.acesso_tatica;
 
   return (
     <div style={{ fontFamily: 'system-ui, sans-serif', backgroundColor: '#f8fafc', minHeight: '100vh', fontSize: '0.95em' }}>
@@ -172,7 +176,7 @@ export default function App() {
               <button onClick={irParaDashboard} style={btnNavStyle(view === 'dashboard')}>Painel</button>
               <button onClick={() => irParaView('grelha')} style={btnNavStyle(view === 'grelha')}>Grelha de Notas</button>
               {podeVerRelatorios && <button onClick={() => irParaView('relatorio')} style={btnNavStyle(view === 'relatorio')}>Relatórios Direção</button>}
-              {user.perfil === 'admin' && <button onClick={() => irParaView('tatica')} style={btnNavStyle(view === 'tatica')}>Quadro Tático</button>}
+              {podeVerTatica && <button onClick={() => irParaView('tatica')} style={btnNavStyle(view === 'tatica')}>Quadro Tático</button>}
               {user.perfil === 'admin' && <button onClick={() => irParaView('diplomas')} style={btnNavStyle(view === 'diplomas')}>Diplomas</button>}
               {user.perfil === 'admin' && <button onClick={() => irParaView('admin')} style={btnNavStyle(view === 'admin')}>Admin</button>}
             </>
@@ -187,7 +191,7 @@ export default function App() {
         {user.perfil !== 'atleta' && view === 'grelha' && <GrelhaNotas atletas={atletas} />}
         {user.perfil !== 'atleta' && view === 'evento' && eventoSelecionado && <AvaliacaoEvento evento={eventoSelecionado} user={user} atletas={atletas} onVoltar={irParaDashboard} onMudarEvento={selecionarEvento} />}
         {user.perfil !== 'atleta' && view === 'relatorio' && podeVerRelatorios && <Relatorio atletas={atletas} />}
-        {user.perfil === 'admin' && view === 'tatica' && <QuadroTatico atletas={atletas} />}
+        {user.perfil !== 'atleta' && view === 'tatica' && podeVerTatica && <QuadroTatico atletas={atletas} />}
         {user.perfil === 'admin' && view === 'diplomas' && <Diplomas />}
         {user.perfil === 'admin' && view === 'admin' && <Admin />}
       </main>
