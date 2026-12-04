@@ -26,9 +26,7 @@ interface Seta {
   estilo: 'passe' | 'movimento';
 }
 
-interface Frame {
-  id: string;
-  descricao: string;
+interface EstadoCampo {
   tokens: Token[];
   setas: Seta[];
 }
@@ -39,7 +37,9 @@ interface PlanoGuardado {
   tipo: 'treino' | 'jogo';
   notas?: string;
   dados: {
-    frames: Frame[];
+    tokens?: Token[];
+    setas?: Seta[];
+    frames?: { tokens: Token[]; setas: Seta[] }[];
     convocadasIds: string[];
     formacao: string;
     tipoCampo: 'inteiro' | 'meio';
@@ -88,16 +88,9 @@ const FORMACOES_F9: Record<string, { x: number; y: number }[]> = {
   ],
 };
 
-const criarFrameInicial = (): Frame => ({
-  id: 'frame_1',
-  descricao: 'Posição Inicial',
-  tokens: [
-    { id: 'bola_1', tipo: 'bola', label: '⚽', x: 50, y: 50, cor: '#ffffff' }
-  ],
-  setas: [],
-});
-
-const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const criarTokensIniciais = (): Token[] => [
+  { id: 'bola_1', tipo: 'bola', label: '⚽', x: 50, y: 50, cor: '#ffffff' },
+];
 
 export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   const [modo, setModo] = useState<'treino' | 'jogo'>('jogo');
@@ -111,17 +104,23 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
   const [convocadasIds, setConvocadasIds] = useState<string[]>([]);
 
-  const [frames, setFrames] = useState<Frame[]>([criarFrameInicial()]);
-  const [frameIndex, setFrameIndex] = useState<number>(0);
-  const [aReproduzir, setAReproduzir] = useState<boolean>(false);
-  const [aExportarVideo, setAExportarVideo] = useState<boolean>(false);
-  const [velocidade, setVelocidade] = useState<number>(1200);
+  // Estado do campo + Histórico para Undo
+  const [tokens, setTokens] = useState<Token[]>(criarTokensIniciais());
+  const [setas, setSetas] = useState<Seta[]>([]);
+  const [historico, setHistorico] = useState<EstadoCampo[]>([]);
 
+  // Exportação PDF
+  const [gerandoPDF, setGerandoPDF] = useState(false);
+  const [imagemCampoPDF, setImagemCampoPDF] = useState<string>('');
+
+  // Ferramentas e interação
   const [ferramenta, setFerramenta] = useState<'mover' | 'passe' | 'movimento'>('mover');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [setaTemp, setSetaTemp] = useState<Seta | null>(null);
 
   const campoRef = useRef<HTMLDivElement | null>(null);
+  const snapshotAntesDragRef = useRef<EstadoCampo | null>(null);
+  const moveuDuranteDragRef = useRef<boolean>(false);
 
   const atletasOrdenadas = [...atletas].sort((a, b) => {
     const numA = a.numero ?? 999;
@@ -145,26 +144,35 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     },
   ].filter((g) => g.lista.length > 0);
 
-  const frameAtual = frames[frameIndex] || frames[0];
-
   useEffect(() => {
     carregarPlanos();
   }, []);
 
-  useEffect(() => {
-    if (!aReproduzir) return;
-    if (frames.length < 2) {
-      setAReproduzir(false);
-      return;
-    }
+  // --- HISTÓRICO (UNDO) E LIMPAR ---
+  const registarHistorico = (tAtuais = tokens, sAtuais = setas) => {
+    const copia: EstadoCampo = {
+      tokens: tAtuais.map((t) => ({ ...t })),
+      setas: sAtuais.map((s) => ({ ...s })),
+    };
+    setHistorico((prev) => [...prev.slice(-29), copia]);
+  };
 
-    const timer = setInterval(() => {
-      setFrameIndex((prev) => (prev + 1) % frames.length);
-    }, velocidade);
+  const desfazer = () => {
+    if (historico.length === 0) return;
+    const ultimo = historico[historico.length - 1];
+    setTokens(ultimo.tokens);
+    setSetas(ultimo.setas);
+    setHistorico((prev) => prev.slice(0, -1));
+  };
 
-    return () => clearInterval(timer);
-  }, [aReproduzir, frames.length, velocidade]);
+  const limparTudo = () => {
+    if (tokens.length === 0 && setas.length === 0) return;
+    registarHistorico();
+    setTokens([]);
+    setSetas([]);
+  };
 
+  // --- SUPABASE (GUARDAR / CARREGAR) ---
   const carregarPlanos = async () => {
     const { data } = await supabase
       .from('planos_taticos')
@@ -181,7 +189,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       titulo: titulo.trim(),
       tipo: modo,
       notas: notas.trim(),
-      dados: { frames, convocadasIds, formacao, tipoCampo },
+      dados: { tokens, setas, convocadasIds, formacao, tipoCampo },
     };
 
     if (planoAtualId) {
@@ -202,17 +210,22 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const abrirPlano = (plano: PlanoGuardado) => {
-    setAReproduzir(false);
     setPlanoAtualId(plano.id);
     setTitulo(plano.titulo);
     setModo(plano.tipo);
     setNotas(plano.notas || '');
-    setFrames(plano.dados.frames?.length ? plano.dados.frames : [criarFrameInicial()]);
+
+    // Compatibilidade com planos antigos (frames) e novos (tokens/setas diretos)
+    const tokensCarregados = plano.dados.tokens ?? plano.dados.frames?.[0]?.tokens ?? criarTokensIniciais();
+    const setasCarregadas = plano.dados.setas ?? plano.dados.frames?.[0]?.setas ?? [];
+
+    setTokens(tokensCarregados);
+    setSetas(setasCarregadas);
+    setHistorico([]);
     setConvocadasIds(plano.dados.convocadasIds || []);
     const formacaoSalva = plano.dados.formacao?.replace(/^1-/, '') || '2-5-1';
     setFormacao(FORMACOES_F9[formacaoSalva] ? formacaoSalva : '2-5-1');
     setTipoCampo(plano.dados.tipoCampo || 'inteiro');
-    setFrameIndex(0);
   };
 
   const apagarPlano = async (id: string) => {
@@ -223,16 +236,215 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const novoPlano = () => {
-    setAReproduzir(false);
     setPlanoAtualId(null);
     setTitulo('');
     setNotas('');
     setConvocadasIds([]);
-    setFrames([criarFrameInicial()]);
-    setFrameIndex(0);
+    setTokens(criarTokensIniciais());
+    setSetas([]);
+    setHistorico([]);
   };
 
-  // Calcula a posição ideal no campo consoante a tática e se é Guarda-Redes
+  // --- GERAR IMAGEM DO CAMPO EM ALTA DEFINIÇÃO (CANVAS) ---
+  const gerarDataUrlCampo = (): string => {
+    const canvas = document.createElement('canvas');
+    const w = 1280;
+    const h = 800;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    // Relvado com faixas
+    ctx.fillStyle = '#15803d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    const numStripes = 12;
+    const stripeW = w / numStripes;
+    for (let i = 0; i < numStripes; i += 2) {
+      ctx.fillRect(i * stripeW, 0, stripeW, h);
+    }
+
+    const px = (x: number) => (x / 100) * w;
+    const py = (y: number) => (y / 100) * h;
+
+    // Linhas do campo
+    ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(px(2), py(3), px(96), py(94));
+
+    if (tipoCampo === 'inteiro') {
+      ctx.beginPath();
+      ctx.moveTo(px(50), py(3));
+      ctx.lineTo(px(50), py(97));
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(px(50), py(50), py(11), 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px(50), py(50), 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeRect(px(2), py(24), px(14), py(52));
+      ctx.strokeRect(px(2), py(37), px(5), py(26));
+      ctx.strokeRect(px(84), py(24), px(14), py(52));
+      ctx.strokeRect(px(93), py(37), px(5), py(26));
+    } else {
+      ctx.strokeRect(px(68), py(18), px(30), py(64));
+      ctx.strokeRect(px(88), py(34), px(10), py(32));
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px(78), py(50), 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Setas
+    setas.forEach((s) => {
+      const x1 = px(s.x1);
+      const y1 = py(s.y1);
+      const x2 = px(s.x2);
+      const y2 = py(s.y2);
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const headLen = 15;
+
+      ctx.save();
+      ctx.strokeStyle = s.estilo === 'passe' ? '#fde047' : '#ffffff';
+      ctx.fillStyle = s.estilo === 'passe' ? '#fde047' : '#ffffff';
+      ctx.lineWidth = 4.5;
+      if (s.estilo === 'movimento') ctx.setLineDash([12, 9]);
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Peças (Atletas, Adversários, Bola, Cones)
+    tokens.forEach((t) => {
+      const cx = px(t.x);
+      const cy = py(t.y);
+
+      if (t.tipo === 'bola') {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+      } else if (t.tipo === 'cone') {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 14);
+        ctx.lineTo(cx - 13, cy + 12);
+        ctx.lineTo(cx + 13, cy + 12);
+        ctx.closePath();
+        ctx.fillStyle = '#f97316';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+        ctx.fillStyle = t.cor;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 17px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(t.label, cx, cy + 1);
+
+        if (t.nome) {
+          ctx.font = '600 14px system-ui, sans-serif';
+          const textW = ctx.measureText(t.nome).width;
+          const padX = 8;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.fillRect(cx - textW / 2 - padX, cy + 25, textW + padX * 2, 22);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(t.nome, cx, cy + 36);
+        }
+      }
+    });
+
+    return canvas.toDataURL('image/jpeg', 0.95);
+  };
+
+  // --- EXPORTAR JPG (APENAS CAMPO + EQUIPA TITULAR) ---
+  const exportarJPG = () => {
+    const dataUrl = gerarDataUrlCampo();
+    if (!dataUrl) return;
+    const a = document.createElement('a');
+    const nomeFicheiro = (titulo.trim() || 'Equipa_Titular_Sub17').replace(/[^a-zA-Z0-9_-]/g, '_');
+    a.href = dataUrl;
+    a.download = `${nomeFicheiro}.jpg`;
+    a.click();
+  };
+
+  // --- EXPORTAR PDF (CAMPO + SUPLENTES FORA DO MAPA + NOTAS) ---
+  const exportarPDF = () => {
+    const dataUrl = gerarDataUrlCampo();
+    if (!dataUrl) return;
+    setImagemCampoPDF(dataUrl);
+    setGerandoPDF(true);
+
+    setTimeout(() => {
+      const elemento = document.getElementById('area-pdf-tatico');
+      if (!elemento) {
+        setGerandoPDF(false);
+        return;
+      }
+
+      const nomeFicheiro = (titulo.trim() || 'Plano_Tatico_Sub17').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const opcoes = {
+        margin: 6,
+        filename: `${nomeFicheiro}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+      };
+
+      const executarDownload = () => {
+        (window as any)
+          .html2pdf()
+          .set(opcoes)
+          .from(elemento)
+          .save()
+          .then(() => setGerandoPDF(false));
+      };
+
+      if (!(window as any).html2pdf) {
+        const script = document.createElement('script');
+        script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+        script.onload = executarDownload;
+        document.body.appendChild(script);
+      } else {
+        executarDownload();
+      }
+    }, 200);
+  };
+
+  // --- POSIÇÃO AUTOMÁTICA E CONVOCATÓRIA ---
   const obterPosicaoLivre = (atleta: Atleta, tokensAtuais: Token[]) => {
     const coords = FORMACOES_F9[formacao] || FORMACOES_F9['2-5-1'];
     const atletasNoCampo = tokensAtuais.filter((t) => t.tipo === 'atleta');
@@ -240,12 +452,10 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const slotOcupado = (slot: { x: number; y: number }) =>
       atletasNoCampo.some((t) => Math.hypot(t.x - slot.x, t.y - slot.y) < 6);
 
-    // Se for Guarda-Redes, vai sempre para a baliza (índice 0)
     if (atleta.posicao === 'Guarda-Redes') {
       return coords[0];
     }
 
-    // Para jogadoras de campo, procura a primeira posição livre dos 8 lugares de campo
     const slotLivre = coords.slice(1).find((s) => !slotOcupado(s));
     if (slotLivre) return slotLivre;
 
@@ -266,281 +476,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     };
   };
 
-  // --- EXPORTAR ANIMAÇÃO PARA VÍDEO ---
-  const desenharCenaNoCanvas = (
-    ctx: CanvasRenderingContext2D,
-    w: number,
-    h: number,
-    tokens: Token[],
-    setas: Seta[],
-    passoNum: number,
-    descricaoPasso: string
-  ) => {
-    const headerH = 56;
-    const footerH = 44;
-    const fieldY = headerH;
-    const fieldH = h - headerH - footerH;
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, w, headerH);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 20px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('CLUBE UNIÃO DESPORTIVO LEVERENSE • SUB-17 FEMININO', 24, headerH / 2);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 18px system-ui, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(titulo.trim() || (modo === 'jogo' ? 'Plano de Jogo (F9)' : 'Plano de Treino'), w - 24, headerH / 2);
-
-    ctx.fillStyle = '#15803d';
-    ctx.fillRect(0, fieldY, w, fieldH);
-    ctx.fillStyle = 'rgba(255,255,255,0.04)';
-    const numStripes = 12;
-    const stripeW = w / numStripes;
-    for (let i = 0; i < numStripes; i += 2) {
-      ctx.fillRect(i * stripeW, fieldY, stripeW, fieldH);
-    }
-
-    const px = (x: number) => (x / 100) * w;
-    const py = (y: number) => fieldY + (y / 100) * fieldH;
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(px(2), py(3), px(96), (94 / 100) * fieldH);
-
-    if (tipoCampo === 'inteiro') {
-      ctx.beginPath();
-      ctx.moveTo(px(50), py(3));
-      ctx.lineTo(px(50), py(97));
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(px(50), py(50), (11 / 100) * fieldH, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px(50), py(50), 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeRect(px(2), py(24), px(14), (52 / 100) * fieldH);
-      ctx.strokeRect(px(2), py(37), px(5), (26 / 100) * fieldH);
-      ctx.strokeRect(px(84), py(24), px(14), (52 / 100) * fieldH);
-      ctx.strokeRect(px(93), py(37), px(5), (26 / 100) * fieldH);
-    } else {
-      ctx.strokeRect(px(68), py(18), px(30), (64 / 100) * fieldH);
-      ctx.strokeRect(px(88), py(34), px(10), (32 / 100) * fieldH);
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px(78), py(50), 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    setas.forEach((s) => {
-      const x1 = px(s.x1);
-      const y1 = py(s.y1);
-      const x2 = px(s.x2);
-      const y2 = py(s.y2);
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      const headLen = 14;
-
-      ctx.save();
-      ctx.strokeStyle = s.estilo === 'passe' ? '#fde047' : '#ffffff';
-      ctx.fillStyle = s.estilo === 'passe' ? '#fde047' : '#ffffff';
-      ctx.lineWidth = 4;
-      if (s.estilo === 'movimento') ctx.setLineDash([10, 8]);
-
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
-      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    });
-
-    tokens.forEach((t) => {
-      const cx = px(t.x);
-      const cy = py(t.y);
-
-      if (t.tipo === 'bola') {
-        ctx.beginPath();
-        ctx.arc(cx, cy, 12, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = '#0f172a';
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#0f172a';
-        ctx.fill();
-      } else if (t.tipo === 'cone') {
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - 13);
-        ctx.lineTo(cx - 12, cy + 11);
-        ctx.lineTo(cx + 12, cy + 11);
-        ctx.closePath();
-        ctx.fillStyle = '#f97316';
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-        ctx.fillStyle = t.cor;
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 15px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(t.label, cx, cy + 1);
-
-        if (t.nome) {
-          ctx.font = '600 13px system-ui, sans-serif';
-          const textW = ctx.measureText(t.nome).width;
-          const padX = 7;
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-          ctx.fillRect(cx - textW / 2 - padX, cy + 23, textW + padX * 2, 20);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillText(t.nome, cx, cy + 33);
-        }
-      }
-    });
-
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, h - footerH, w, footerH);
-    ctx.fillStyle = '#fde047';
-    ctx.font = 'bold 16px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const textoRodape = `Passo ${passoNum}/${frames.length}${descricaoPasso ? ` — ${descricaoPasso}` : ''}`;
-    ctx.fillText(textoRodape, 24, h - footerH / 2);
-  };
-
-  const exportarVideo = async () => {
-    if (frames.length < 2) {
-      return alert('Adicione pelo menos 2 passos para exportar um vídeo com movimentação.');
-    }
-    if (typeof MediaRecorder === 'undefined') {
-      return alert('O seu navegador não suporta gravação de vídeo direta. Experimente no Chrome ou Edge.');
-    }
-
-    setAReproduzir(false);
-    setAExportarVideo(true);
-
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1280;
-      canvas.height = 800;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Não foi possível inicializar o canvas.');
-
-      const mimeCandidatos = [
-        'video/mp4;codecs=avc1',
-        'video/mp4',
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm',
-      ];
-      const mimeType = mimeCandidatos.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const extensao = mimeType.includes('mp4') ? 'mp4' : 'webm';
-
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 4_000_000 } : undefined);
-      const chunks: BlobPart[] = [];
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      const gravacaoTerminada = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
-      });
-
-      recorder.start();
-
-      const aguardar = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-      desenharCenaNoCanvas(ctx, canvas.width, canvas.height, frames[0].tokens, frames[0].setas, 1, frames[0].descricao);
-      await aguardar(600);
-
-      for (let i = 0; i < frames.length - 1; i++) {
-        const origem = frames[i];
-        const destino = frames[i + 1];
-        const duracao = velocidade;
-        const inicio = performance.now();
-
-        await new Promise<void>((resolve) => {
-          const animar = (agora: number) => {
-            const progressoBruto = Math.min(1, (agora - inicio) / duracao);
-            const p = easeInOut(progressoBruto);
-
-            const tokensInterpolados: Token[] = destino.tokens.map((tDest) => {
-              const tOrig = origem.tokens.find((t) => t.id === tDest.id);
-              if (!tOrig) return tDest;
-              return {
-                ...tDest,
-                x: tOrig.x + (tDest.x - tOrig.x) * p,
-                y: tOrig.y + (tDest.y - tOrig.y) * p,
-              };
-            });
-
-            const setasVisiveis = progressoBruto < 0.7 ? origem.setas : destino.setas;
-            const passoVisivel = progressoBruto < 0.5 ? i + 1 : i + 2;
-            const descVisivel = progressoBruto < 0.5 ? origem.descricao : destino.descricao;
-
-            desenharCenaNoCanvas(ctx, canvas.width, canvas.height, tokensInterpolados, setasVisiveis, passoVisivel, descVisivel);
-
-            if (progressoBruto < 1) {
-              requestAnimationFrame(animar);
-            } else {
-              resolve();
-            }
-          };
-          requestAnimationFrame(animar);
-        });
-
-        await aguardar(400);
-      }
-
-      const ultimo = frames[frames.length - 1];
-      desenharCenaNoCanvas(ctx, canvas.width, canvas.height, ultimo.tokens, ultimo.setas, frames.length, ultimo.descricao);
-      await aguardar(700);
-
-      recorder.stop();
-      const blob = await gravacaoTerminada;
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const nomeFicheiro = (titulo.trim() || 'Plano_Tatico_Sub17').replace(/[^a-zA-Z0-9_-]/g, '_');
-      a.href = url;
-      a.download = `${nomeFicheiro}.${extensao}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    } catch (err: any) {
-      alert('Erro ao exportar vídeo: ' + (err?.message || err));
-    } finally {
-      setAExportarVideo(false);
-    }
-  };
-
-  // --- GESTÃO DE CONVOCATÓRIA (MÁX 16) E TITULARES AUTOMÁTICAS (9) ---
-  const atletasEmCampoIds = frameAtual.tokens
+  const atletasEmCampoIds = tokens
     .filter((t) => t.tipo === 'atleta' && t.atletaId)
     .map((t) => t.atletaId as string);
 
@@ -548,24 +484,19 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const jaConvocada = convocadasIds.includes(atleta.id);
     if (jaConvocada) {
       setConvocadasIds(convocadasIds.filter((id) => id !== atleta.id));
-      setFrames((prev) =>
-        prev.map((f) => ({
-          ...f,
-          tokens: f.tokens.filter((t) => t.atletaId !== atleta.id),
-        }))
-      );
+      if (atletasEmCampoIds.includes(atleta.id)) {
+        registarHistorico();
+        setTokens((prev) => prev.filter((t) => t.atletaId !== atleta.id));
+      }
     } else {
       if (modo === 'jogo' && convocadasIds.length >= 16) {
         return alert('Limite máximo de 16 atletas convocadas por jogo atingido.');
       }
       setConvocadasIds([...convocadasIds, atleta.id]);
 
-      // As primeiras 9 atletas selecionadas entram automaticamente em campo como titulares
       if (modo === 'jogo' && atletasEmCampoIds.length < 9 && !atletasEmCampoIds.includes(atleta.id)) {
-        atualizarFrameAtual((f) => {
-          const novoToken = criarTokenAtleta(atleta, f.tokens);
-          return { ...f, tokens: [...f.tokens, novoToken] };
-        });
+        registarHistorico();
+        setTokens((prev) => [...prev, criarTokenAtleta(atleta, prev)]);
       }
     }
   };
@@ -575,18 +506,13 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     if (modo === 'jogo' && atletasEmCampoIds.length >= 9) {
       return alert('No Futebol de 9 só podem estar 9 atletas em campo. Retire uma atleta primeiro.');
     }
-
-    atualizarFrameAtual((f) => {
-      const novoToken = criarTokenAtleta(atleta, f.tokens);
-      return { ...f, tokens: [...f.tokens, novoToken] };
-    });
+    registarHistorico();
+    setTokens((prev) => [...prev, criarTokenAtleta(atleta, prev)]);
   };
 
   const removerTokenDoCampo = (tokenId: string) => {
-    atualizarFrameAtual((f) => ({
-      ...f,
-      tokens: f.tokens.filter((t) => t.id !== tokenId),
-    }));
+    registarHistorico();
+    setTokens((prev) => prev.filter((t) => t.id !== tokenId));
   };
 
   const aplicarFormacaoF9 = (nomeFormacao: string) => {
@@ -594,7 +520,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const coords = FORMACOES_F9[nomeFormacao];
     if (!coords) return;
 
-    // Se já houver atletas em campo, reorganiza-as na nova tática; senão usa as convocadas/plantel
     const atletasNoCampo = atletasOrdenadas.filter((a) => atletasEmCampoIds.includes(a.id));
     const listaBase =
       atletasNoCampo.length > 0
@@ -624,16 +549,16 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       };
     });
 
-    atualizarFrameAtual((f) => {
-      const outrosTokens = f.tokens.filter((t) => t.tipo !== 'atleta');
-      return { ...f, tokens: [...outrosTokens, ...novosTokensAtletas] };
+    registarHistorico();
+    setTokens((prev) => {
+      const outrosTokens = prev.filter((t) => t.tipo !== 'atleta');
+      return [...outrosTokens, ...novosTokensAtletas];
     });
   };
 
-  // --- ELEMENTOS DE TREINO ---
   const adicionarElemento = (tipo: 'adversario' | 'bola' | 'cone') => {
     const id = `${tipo}_${Date.now()}`;
-    const countAdv = frameAtual.tokens.filter((t) => t.tipo === 'adversario').length;
+    const countAdv = tokens.filter((t) => t.tipo === 'adversario').length;
     const novoToken: Token =
       tipo === 'adversario'
         ? { id, tipo, label: `A${countAdv + 1}`, x: 65, y: 50, cor: '#2563eb' }
@@ -641,33 +566,14 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         ? { id, tipo, label: '⚽', x: 50, y: 50, cor: '#ffffff' }
         : { id, tipo, label: '🔺', x: 50, y: 35, cor: '#f97316' };
 
-    atualizarFrameAtual((f) => ({ ...f, tokens: [...f.tokens, novoToken] }));
+    registarHistorico();
+    setTokens((prev) => [...prev, novoToken]);
   };
 
-  // --- GESTÃO DE PASSOS ---
-  const atualizarFrameAtual = (fn: (f: Frame) => Frame) => {
-    setFrames((prev) => prev.map((f, idx) => (idx === frameIndex ? fn(f) : f)));
-  };
-
-  const adicionarPasso = () => {
-    setAReproduzir(false);
-    const novoFrame: Frame = {
-      id: `frame_${Date.now()}`,
-      descricao: `Passo ${frames.length + 1}`,
-      tokens: frameAtual.tokens.map((t) => ({ ...t })),
-      setas: [],
-    };
-    const novaLista = [...frames, novoFrame];
-    setFrames(novaLista);
-    setFrameIndex(novaLista.length - 1);
-  };
-
-  const apagarPassoAtual = () => {
-    if (frames.length <= 1) return;
-    setAReproduzir(false);
-    const novaLista = frames.filter((_, idx) => idx !== frameIndex);
-    setFrames(novaLista);
-    setFrameIndex(Math.max(0, frameIndex - 1));
+  const limparSetas = () => {
+    if (setas.length === 0) return;
+    registarHistorico();
+    setSetas([]);
   };
 
   // --- INTERAÇÃO NO CAMPO ---
@@ -680,7 +586,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const handleCampoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (aReproduzir || aExportarVideo || ferramenta === 'mover') return;
+    if (ferramenta === 'mover') return;
     const { x, y } = obterCoordenadasCampo(e.clientX, e.clientY);
     setSetaTemp({
       id: `seta_${Date.now()}`,
@@ -693,13 +599,10 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const handleCampoPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (aReproduzir || aExportarVideo) return;
     if (draggingId) {
+      moveuDuranteDragRef.current = true;
       const { x, y } = obterCoordenadasCampo(e.clientX, e.clientY);
-      atualizarFrameAtual((f) => ({
-        ...f,
-        tokens: f.tokens.map((t) => (t.id === draggingId ? { ...t, x, y } : t)),
-      }));
+      setTokens((prev) => prev.map((t) => (t.id === draggingId ? { ...t, x, y } : t)));
     } else if (setaTemp) {
       const { x, y } = obterCoordenadasCampo(e.clientX, e.clientY);
       setSetaTemp({ ...setaTemp, x2: x, y2: y });
@@ -707,11 +610,19 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const handleCampoPointerUp = () => {
-    if (draggingId) setDraggingId(null);
+    if (draggingId) {
+      if (moveuDuranteDragRef.current && snapshotAntesDragRef.current) {
+        setHistorico((prev) => [...prev.slice(-29), snapshotAntesDragRef.current!]);
+      }
+      snapshotAntesDragRef.current = null;
+      moveuDuranteDragRef.current = false;
+      setDraggingId(null);
+    }
     if (setaTemp) {
       const dist = Math.hypot(setaTemp.x2 - setaTemp.x1, setaTemp.y2 - setaTemp.y1);
       if (dist > 3) {
-        atualizarFrameAtual((f) => ({ ...f, setas: [...f.setas, setaTemp] }));
+        registarHistorico();
+        setSetas((prev) => [...prev, setaTemp]);
       }
       setSetaTemp(null);
     }
@@ -749,6 +660,19 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           <button onClick={novoPlano} style={btnStyle(false)}>+ Novo</button>
           <button
+            onClick={exportarJPG}
+            style={{ padding: '8px 14px', backgroundColor: '#0284c7', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85em' }}
+          >
+            🖼️ Guardar JPG
+          </button>
+          <button
+            onClick={exportarPDF}
+            disabled={gerandoPDF}
+            style={{ padding: '8px 14px', backgroundColor: '#dc2626', color: 'white', border: 'none', borderRadius: '6px', cursor: gerandoPDF ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '0.85em' }}
+          >
+            {gerandoPDF ? 'A gerar PDF...' : '📄 Guardar PDF'}
+          </button>
+          <button
             onClick={guardarPlano}
             disabled={aGuardar}
             style={{ padding: '8px 16px', backgroundColor: '#2563eb', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85em' }}
@@ -764,24 +688,50 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         {/* COLUNA DO CAMPO */}
         <div style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           
+          {/* BARRA DE FERRAMENTAS DO CAMPO */}
           <div style={{ backgroundColor: 'white', padding: '12px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               <button onClick={() => setFerramenta('mover')} style={btnStyle(ferramenta === 'mover')}>✋ Mover</button>
               <button onClick={() => setFerramenta('passe')} style={btnStyle(ferramenta === 'passe', '#eab308')}>➔ Passe</button>
               <button onClick={() => setFerramenta('movimento')} style={btnStyle(ferramenta === 'movimento', '#3b82f6')}>⇢ Movimento</button>
-              <button onClick={() => atualizarFrameAtual((f) => ({ ...f, setas: [] }))} style={btnStyle(false)}>Limpar Setas</button>
+              <button onClick={limparSetas} disabled={setas.length === 0} style={{ ...btnStyle(false), opacity: setas.length === 0 ? 0.5 : 1 }}>Limpar Setas</button>
             </div>
 
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <button onClick={() => setTipoCampo(tipoCampo === 'inteiro' ? 'meio' : 'inteiro')} style={btnStyle(false)}>
-                {tipoCampo === 'inteiro' ? '🟩 Campo Inteiro' : '🟩 Meio Campo'}
+              <button
+                onClick={desfazer}
+                disabled={historico.length === 0}
+                style={{ ...btnStyle(false), opacity: historico.length === 0 ? 0.45 : 1, cursor: historico.length === 0 ? 'not-allowed' : 'pointer' }}
+                title="Desfazer última ação"
+              >
+                ↩️ Desfazer
               </button>
-              <button onClick={() => adicionarElemento('bola')} style={btnStyle(false)}>+ ⚽</button>
-              <button onClick={() => adicionarElemento('adversario')} style={btnStyle(false)}>+ 🔵 Adv.</button>
-              <button onClick={() => adicionarElemento('cone')} style={btnStyle(false)}>+ 🔺 Cone</button>
+              <button
+                onClick={limparTudo}
+                disabled={tokens.length === 0 && setas.length === 0}
+                style={{ ...btnStyle(false), color: '#dc2626', opacity: tokens.length === 0 && setas.length === 0 ? 0.45 : 1 }}
+                title="Limpar todas as peças e setas do campo"
+              >
+                🧹 Limpar Tudo
+              </button>
             </div>
           </div>
 
+          <div style={{ backgroundColor: 'white', padding: '10px 12px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <button onClick={() => setTipoCampo(tipoCampo === 'inteiro' ? 'meio' : 'inteiro')} style={btnStyle(false)}>
+                {tipoCampo === 'inteiro' ? '🟩 Campo Inteiro' : '🟩 Meio Campo'}
+              </button>
+              <button onClick={() => adicionarElemento('bola')} style={btnStyle(false)}>+ ⚽ Bola</button>
+              <button onClick={() => adicionarElemento('adversario')} style={btnStyle(false)}>+ 🔵 Adversária</button>
+              <button onClick={() => adicionarElemento('cone')} style={btnStyle(false)}>+ 🔺 Cone</button>
+            </div>
+            <span style={{ fontSize: '0.78em', color: '#94a3b8' }}>
+              Duplo clique numa peça para a retirar do campo
+            </span>
+          </div>
+
+          {/* MAPA DO CAMPO INTERATIVO */}
           <div
             ref={campoRef}
             onPointerDown={handleCampoPointerDown}
@@ -833,7 +783,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
                 </>
               )}
 
-              {frameAtual.setas.map((s) => (
+              {setas.map((s) => (
                 <line
                   key={s.id}
                   x1={s.x1}
@@ -861,19 +811,24 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
               )}
             </svg>
 
-            {frameAtual.tokens.map((t) => {
+            {tokens.map((t) => {
               const isBolaOuCone = t.tipo === 'bola' || t.tipo === 'cone';
               return (
                 <div
                   key={t.id}
                   onPointerDown={(e) => {
-                    if (ferramenta !== 'mover' || aReproduzir || aExportarVideo) return;
+                    if (ferramenta !== 'mover') return;
                     e.stopPropagation();
+                    snapshotAntesDragRef.current = {
+                      tokens: tokens.map((tk) => ({ ...tk })),
+                      setas: setas.map((st) => ({ ...st })),
+                    };
+                    moveuDuranteDragRef.current = false;
                     setDraggingId(t.id);
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
-                    if (!aReproduzir && !aExportarVideo) removerTokenDoCampo(t.id);
+                    removerTokenDoCampo(t.id);
                   }}
                   title={t.nome ? `${t.nome} (Duplo clique para remover)` : 'Duplo clique para remover'}
                   style={{
@@ -881,7 +836,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
                     left: `${t.x}%`,
                     top: `${t.y}%`,
                     transform: 'translate(-50%, -50%)',
-                    transition: aReproduzir ? `left ${velocidade}ms ease-in-out, top ${velocidade}ms ease-in-out` : 'none',
                     cursor: ferramenta === 'mover' ? 'grab' : 'crosshair',
                     zIndex: draggingId === t.id ? 20 : isBolaOuCone ? 12 : 10,
                     display: 'flex',
@@ -931,103 +885,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
                 </div>
               );
             })}
-          </div>
-
-          {/* CONTROLOS DE ANIMAÇÃO + EXPORTAÇÃO DE VÍDEO */}
-          <div style={{ backgroundColor: 'white', padding: '14px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  onClick={() => setAReproduzir(!aReproduzir)}
-                  disabled={frames.length < 2 || aExportarVideo}
-                  style={{
-                    padding: '8px 16px',
-                    backgroundColor: aReproduzir ? '#ef4444' : '#10b981',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '6px',
-                    fontWeight: 'bold',
-                    cursor: frames.length < 2 || aExportarVideo ? 'not-allowed' : 'pointer',
-                    opacity: frames.length < 2 || aExportarVideo ? 0.5 : 1,
-                  }}
-                >
-                  {aReproduzir ? '⏹ Parar' : '▶ Reproduzir'}
-                </button>
-                <button
-                  onClick={exportarVideo}
-                  disabled={frames.length < 2 || aExportarVideo}
-                  style={{
-                    padding: '8px 16px',
-                    backgroundColor: '#7c3aed',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '6px',
-                    fontWeight: 'bold',
-                    cursor: frames.length < 2 || aExportarVideo ? 'not-allowed' : 'pointer',
-                    opacity: frames.length < 2 || aExportarVideo ? 0.5 : 1,
-                  }}
-                >
-                  {aExportarVideo ? '⏳ A gravar vídeo...' : '🎬 Exportar Vídeo'}
-                </button>
-                <button onClick={adicionarPasso} disabled={aExportarVideo} style={btnStyle(false)}>+ Adicionar Passo</button>
-                {frames.length > 1 && (
-                  <button onClick={apagarPassoAtual} disabled={aExportarVideo} style={{ ...btnStyle(false), color: '#dc2626' }}>🗑️ Apagar Passo</button>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85em', color: '#475569' }}>
-                <span>Velocidade:</span>
-                <select
-                  value={velocidade}
-                  onChange={(e) => setVelocidade(Number(e.target.value))}
-                  disabled={aExportarVideo}
-                  style={{ padding: '5px 8px', borderRadius: '4px', border: '1px solid #cbd5e1' }}
-                >
-                  <option value={2000}>Lenta (2s)</option>
-                  <option value={1200}>Normal (1.2s)</option>
-                  <option value={700}>Rápida (0.7s)</option>
-                </select>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
-              {frames.map((f, idx) => (
-                <button
-                  key={f.id}
-                  onClick={() => {
-                    setAReproduzir(false);
-                    setFrameIndex(idx);
-                  }}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: idx === frameIndex ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                    backgroundColor: idx === frameIndex ? '#eff6ff' : '#f8fafc',
-                    color: idx === frameIndex ? '#1d4ed8' : '#475569',
-                    fontWeight: 'bold',
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    fontSize: '0.85em',
-                  }}
-                >
-                  Passo {idx + 1}
-                </button>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.85em', color: '#64748b', whiteSpace: 'nowrap' }}>Nota do Passo {frameIndex + 1}:</span>
-              <input
-                type="text"
-                placeholder="Ex: Lateral abre na linha e médio recebe entrelinhas..."
-                value={frameAtual.descricao}
-                onChange={(e) => atualizarFrameAtual((f) => ({ ...f, descricao: e.target.value }))}
-                style={{ flex: 1, padding: '6px 10px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.85em' }}
-              />
-            </div>
-            <div style={{ fontSize: '0.78em', color: '#94a3b8' }}>
-              Dica: Arraste as peças no campo. Faça <strong>duplo clique</strong> numa peça para a retirar do campo.
-            </div>
           </div>
         </div>
 
@@ -1195,7 +1052,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
                     {p.tipo === 'jogo' ? 'JOGO F9' : 'TREINO'}
                   </span>
                   <span style={{ fontSize: '0.75em', color: '#64748b' }}>
-                    {p.dados.frames?.length || 1} passo(s)
+                    {p.dados.formacao ? `Tática ${p.dados.formacao}` : ''}
                   </span>
                 </div>
                 <div style={{ fontWeight: 'bold', color: '#0f172a', fontSize: '0.95em' }}>{p.titulo}</div>
@@ -1211,6 +1068,82 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
             ))}
           </div>
         )}
+      </div>
+
+      {/* ÁREA OCULTA PARA GERAÇÃO DO PDF (CAMPO + SUPLENTES FORA DO MAPA) */}
+      <div style={{ position: 'fixed', left: '-9999px', top: 0 }}>
+        <div
+          id="area-pdf-tatico"
+          style={{
+            width: '280mm',
+            backgroundColor: 'white',
+            padding: '10px',
+            boxSizing: 'border-box',
+            fontFamily: 'system-ui, sans-serif',
+          }}
+        >
+          {/* Cabeçalho Oficial */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <img
+                src="/logor.png"
+                alt="Logo"
+                style={{ height: '42px', width: 'auto', objectFit: 'contain' }}
+                onError={(e) => (e.currentTarget.style.display = 'none')}
+              />
+              <div>
+                <h1 style={{ margin: 0, fontSize: '1.2em', color: '#0f172a', textTransform: 'uppercase' }}>Clube União Desportivo Leverense</h1>
+                <div style={{ fontSize: '0.9em', color: '#64748b' }}>Sub-17 Feminino • {modo === 'jogo' ? `Plano de Jogo (F9 - ${formacao})` : 'Plano de Treino'}</div>
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontWeight: 'bold', fontSize: '1.1em', color: '#0f172a' }}>{titulo.trim() || (modo === 'jogo' ? 'Equipa Titular e Suplentes' : 'Exercício de Treino')}</div>
+              <div style={{ fontSize: '0.85em', color: '#64748b' }}>{new Date().toLocaleDateString('pt-PT')}</div>
+            </div>
+          </div>
+
+          {/* Corpo: Mapa do Campo à esquerda + Suplentes e Notas à direita */}
+          <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
+            <div style={{ flex: '1 1 70%' }}>
+              {imagemCampoPDF && (
+                <img
+                  src={imagemCampoPDF}
+                  alt="Mapa Tático"
+                  style={{ width: '100%', height: 'auto', borderRadius: '8px', border: '2px solid #14532d', display: 'block' }}
+                />
+              )}
+            </div>
+
+            <div style={{ flex: '0 0 28%', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {modo === 'jogo' && (
+                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px' }}>
+                  <h3 style={{ margin: '0 0 8px 0', fontSize: '1em', color: '#0f172a', borderBottom: '1px solid #cbd5e1', paddingBottom: '6px' }}>
+                    🪑 Suplentes ({bancoSuplentes.length})
+                  </h3>
+                  {bancoSuplentes.length === 0 ? (
+                    <div style={{ fontSize: '0.85em', color: '#94a3b8' }}>Sem suplentes selecionadas.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {bancoSuplentes.map((a) => (
+                        <div key={a.id} style={{ fontSize: '0.9em', color: '#1e293b', display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px' }}>
+                          <span><strong>{a.numero ? `${a.numero} - ` : ''}</strong>{a.nome}</span>
+                          <span style={{ fontSize: '0.8em', color: '#64748b' }}>{a.posicao}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {notas.trim() && (
+                <div style={{ backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', padding: '12px' }}>
+                  <h3 style={{ margin: '0 0 6px 0', fontSize: '0.95em', color: '#92400e' }}>📝 Notas / Objetivos</h3>
+                  <p style={{ margin: 0, fontSize: '0.85em', color: '#78350f', whiteSpace: 'pre-wrap', lineHeight: '1.4' }}>{notas}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
