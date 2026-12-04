@@ -54,26 +54,33 @@ const GRUPOS_POSICAO: { chave: string; titulo: string; cor: string }[] = [
   { chave: 'Avançada', titulo: 'Avançadas', cor: '#dc2626' },
 ];
 
+// Formações de Futebol de 9 (índice 0 = GR; índices 1..8 = 8 jogadoras de campo)
 const FORMACOES_F9: Record<string, { x: number; y: number }[]> = {
-  '1-3-3-2': [
+  '2-5-1': [
+    { x: 8, y: 50 },
+    { x: 24, y: 33 }, { x: 24, y: 67 },
+    { x: 46, y: 12 }, { x: 44, y: 31 }, { x: 42, y: 50 }, { x: 44, y: 69 }, { x: 46, y: 88 },
+    { x: 72, y: 50 },
+  ],
+  '3-3-2': [
     { x: 8, y: 50 },
     { x: 24, y: 20 }, { x: 22, y: 50 }, { x: 24, y: 80 },
     { x: 47, y: 20 }, { x: 45, y: 50 }, { x: 47, y: 80 },
     { x: 70, y: 34 }, { x: 70, y: 66 },
   ],
-  '1-3-4-1': [
+  '3-4-1': [
     { x: 8, y: 50 },
     { x: 24, y: 20 }, { x: 22, y: 50 }, { x: 24, y: 80 },
     { x: 46, y: 15 }, { x: 44, y: 38 }, { x: 44, y: 62 }, { x: 46, y: 85 },
     { x: 72, y: 50 },
   ],
-  '1-2-4-2': [
+  '2-4-2': [
     { x: 8, y: 50 },
     { x: 23, y: 34 }, { x: 23, y: 66 },
     { x: 46, y: 15 }, { x: 44, y: 38 }, { x: 44, y: 62 }, { x: 46, y: 85 },
     { x: 70, y: 34 }, { x: 70, y: 66 },
   ],
-  '1-3-2-3': [
+  '3-2-3': [
     { x: 8, y: 50 },
     { x: 24, y: 20 }, { x: 22, y: 50 }, { x: 24, y: 80 },
     { x: 45, y: 35 }, { x: 45, y: 65 },
@@ -95,7 +102,7 @@ const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2,
 export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   const [modo, setModo] = useState<'treino' | 'jogo'>('jogo');
   const [tipoCampo, setTipoCampo] = useState<'inteiro' | 'meio'>('inteiro');
-  const [formacao, setFormacao] = useState<string>('1-3-3-2');
+  const [formacao, setFormacao] = useState<string>('2-5-1');
   const [titulo, setTitulo] = useState<string>('');
   const [notas, setNotas] = useState<string>('');
   const [planoAtualId, setPlanoAtualId] = useState<string | null>(null);
@@ -123,7 +130,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     return a.nome.localeCompare(b.nome, 'pt-PT');
   });
 
-  // Agrupar atletas por posição (GR, Defesas, Meio-Campo, Avançadas, Outras)
   const gruposAtletas = [
     ...GRUPOS_POSICAO.map((g) => ({
       ...g,
@@ -203,7 +209,8 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setNotas(plano.notas || '');
     setFrames(plano.dados.frames?.length ? plano.dados.frames : [criarFrameInicial()]);
     setConvocadasIds(plano.dados.convocadasIds || []);
-    setFormacao(plano.dados.formacao || '1-3-3-2');
+    const formacaoSalva = plano.dados.formacao?.replace(/^1-/, '') || '2-5-1';
+    setFormacao(FORMACOES_F9[formacaoSalva] ? formacaoSalva : '2-5-1');
     setTipoCampo(plano.dados.tipoCampo || 'inteiro');
     setFrameIndex(0);
   };
@@ -223,6 +230,40 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setConvocadasIds([]);
     setFrames([criarFrameInicial()]);
     setFrameIndex(0);
+  };
+
+  // Calcula a posição ideal no campo consoante a tática e se é Guarda-Redes
+  const obterPosicaoLivre = (atleta: Atleta, tokensAtuais: Token[]) => {
+    const coords = FORMACOES_F9[formacao] || FORMACOES_F9['2-5-1'];
+    const atletasNoCampo = tokensAtuais.filter((t) => t.tipo === 'atleta');
+
+    const slotOcupado = (slot: { x: number; y: number }) =>
+      atletasNoCampo.some((t) => Math.hypot(t.x - slot.x, t.y - slot.y) < 6);
+
+    // Se for Guarda-Redes, vai sempre para a baliza (índice 0)
+    if (atleta.posicao === 'Guarda-Redes') {
+      return coords[0];
+    }
+
+    // Para jogadoras de campo, procura a primeira posição livre dos 8 lugares de campo
+    const slotLivre = coords.slice(1).find((s) => !slotOcupado(s));
+    if (slotLivre) return slotLivre;
+
+    return { x: 50, y: 50 };
+  };
+
+  const criarTokenAtleta = (atleta: Atleta, tokensAtuais: Token[]): Token => {
+    const pos = obterPosicaoLivre(atleta, tokensAtuais);
+    return {
+      id: `atl_${atleta.id}`,
+      tipo: 'atleta',
+      label: atleta.numero ? String(atleta.numero) : atleta.nome.slice(0, 2).toUpperCase(),
+      nome: atleta.nome,
+      atletaId: atleta.id,
+      x: pos.x,
+      y: pos.y,
+      cor: atleta.posicao === 'Guarda-Redes' ? '#f59e0b' : '#dc2626',
+    };
   };
 
   // --- EXPORTAR ANIMAÇÃO PARA VÍDEO ---
@@ -498,7 +539,11 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     }
   };
 
-  // --- GESTÃO DE CONVOCATÓRIA (MÁX 16) E FUTEBOL DE 9 ---
+  // --- GESTÃO DE CONVOCATÓRIA (MÁX 16) E TITULARES AUTOMÁTICAS (9) ---
+  const atletasEmCampoIds = frameAtual.tokens
+    .filter((t) => t.tipo === 'atleta' && t.atletaId)
+    .map((t) => t.atletaId as string);
+
   const toggleConvocada = (atleta: Atleta) => {
     const jaConvocada = convocadasIds.includes(atleta.id);
     if (jaConvocada) {
@@ -514,12 +559,16 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         return alert('Limite máximo de 16 atletas convocadas por jogo atingido.');
       }
       setConvocadasIds([...convocadasIds, atleta.id]);
+
+      // As primeiras 9 atletas selecionadas entram automaticamente em campo como titulares
+      if (modo === 'jogo' && atletasEmCampoIds.length < 9 && !atletasEmCampoIds.includes(atleta.id)) {
+        atualizarFrameAtual((f) => {
+          const novoToken = criarTokenAtleta(atleta, f.tokens);
+          return { ...f, tokens: [...f.tokens, novoToken] };
+        });
+      }
     }
   };
-
-  const atletasEmCampoIds = frameAtual.tokens
-    .filter((t) => t.tipo === 'atleta' && t.atletaId)
-    .map((t) => t.atletaId as string);
 
   const adicionarAtletaAoCampo = (atleta: Atleta) => {
     if (atletasEmCampoIds.includes(atleta.id)) return;
@@ -527,19 +576,10 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       return alert('No Futebol de 9 só podem estar 9 atletas em campo. Retire uma atleta primeiro.');
     }
 
-    const cor = atleta.posicao === 'Guarda-Redes' ? '#f59e0b' : '#dc2626';
-    const novoToken: Token = {
-      id: `atl_${atleta.id}`,
-      tipo: 'atleta',
-      label: atleta.numero ? String(atleta.numero) : atleta.nome.slice(0, 2).toUpperCase(),
-      nome: atleta.nome,
-      atletaId: atleta.id,
-      x: 50,
-      y: 50,
-      cor,
-    };
-
-    atualizarFrameAtual((f) => ({ ...f, tokens: [...f.tokens, novoToken] }));
+    atualizarFrameAtual((f) => {
+      const novoToken = criarTokenAtleta(atleta, f.tokens);
+      return { ...f, tokens: [...f.tokens, novoToken] };
+    });
   };
 
   const removerTokenDoCampo = (tokenId: string) => {
@@ -554,9 +594,14 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const coords = FORMACOES_F9[nomeFormacao];
     if (!coords) return;
 
-    const listaBase = convocadasIds.length > 0
-      ? atletasOrdenadas.filter((a) => convocadasIds.includes(a.id))
-      : atletasOrdenadas.slice(0, 9);
+    // Se já houver atletas em campo, reorganiza-as na nova tática; senão usa as convocadas/plantel
+    const atletasNoCampo = atletasOrdenadas.filter((a) => atletasEmCampoIds.includes(a.id));
+    const listaBase =
+      atletasNoCampo.length > 0
+        ? atletasNoCampo
+        : convocadasIds.length > 0
+        ? atletasOrdenadas.filter((a) => convocadasIds.includes(a.id))
+        : atletasOrdenadas.slice(0, 9);
 
     if (listaBase.length === 0) return;
 
@@ -564,16 +609,20 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const restantes = listaBase.filter((a) => a.id !== gr?.id);
     const noveTitulares = gr ? [gr, ...restantes].slice(0, 9) : listaBase.slice(0, 9);
 
-    const novosTokensAtletas: Token[] = noveTitulares.map((a, idx) => ({
-      id: `atl_${a.id}`,
-      tipo: 'atleta',
-      label: a.numero ? String(a.numero) : a.nome.slice(0, 2).toUpperCase(),
-      nome: a.nome,
-      atletaId: a.id,
-      x: coords[idx].x,
-      y: coords[idx].y,
-      cor: idx === 0 ? '#f59e0b' : '#dc2626',
-    }));
+    const novosTokensAtletas: Token[] = noveTitulares.map((a, idx) => {
+      const slotIdx = gr ? idx : Math.min(idx + 1, coords.length - 1);
+      const isGr = a.posicao === 'Guarda-Redes';
+      return {
+        id: `atl_${a.id}`,
+        tipo: 'atleta',
+        label: a.numero ? String(a.numero) : a.nome.slice(0, 2).toUpperCase(),
+        nome: a.nome,
+        atletaId: a.id,
+        x: isGr ? coords[0].x : coords[slotIdx].x,
+        y: isGr ? coords[0].y : coords[slotIdx].y,
+        cor: isGr ? '#f59e0b' : '#dc2626',
+      };
+    });
 
     atualizarFrameAtual((f) => {
       const outrosTokens = f.tokens.filter((t) => t.tipo !== 'atleta');
@@ -691,7 +740,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
           <button onClick={() => setModo('treino')} style={btnStyle(modo === 'treino', '#10b981')}>🏃 Modo Treino</button>
           <input
             type="text"
-            placeholder={modo === 'jogo' ? 'Ex: Jogo vs Gondomar (F9)' : 'Ex: Saída de Bola 1-3-3-2'}
+            placeholder={modo === 'jogo' ? 'Ex: Jogo vs Gondomar (F9)' : 'Ex: Saída de Bola 2-5-1'}
             value={titulo}
             onChange={(e) => setTitulo(e.target.value)}
             style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', minWidth: '220px', fontSize: '0.9em' }}
@@ -985,7 +1034,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         {/* COLUNA LATERAL */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
           <div style={{ backgroundColor: 'white', padding: '15px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.08)' }}>
-            <h4 style={{ margin: '0 0 10px 0', color: '#0f172a' }}>📐 Tática Futebol de 9</h4>
+            <h4 style={{ margin: '0 0 10px 0', color: '#0f172a' }}>📐 Tática Futebol de 9 (sem GR)</h4>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               {Object.keys(FORMACOES_F9).map((f) => (
                 <button key={f} onClick={() => aplicarFormacaoF9(f)} style={btnStyle(formacao === f, '#2563eb')}>
@@ -1002,7 +1051,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
               </h4>
               <span style={{ fontSize: '0.8em', fontWeight: 'bold', color: convocadasIds.length === 16 ? '#dc2626' : '#10b981' }}>
                 {modo === 'jogo'
-                  ? `${convocadasIds.length}/16 • Em campo: ${atletasEmCampoIds.length}/9`
+                  ? `${convocadasIds.length}/16 • Titulares: ${atletasEmCampoIds.length}/9`
                   : `Em campo: ${atletasEmCampoIds.length}`}
               </span>
             </div>
