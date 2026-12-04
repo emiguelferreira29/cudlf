@@ -15,7 +15,7 @@ interface DialogoAppProps {
     mensagem,
     tipo,
     textoConfirmar = 'OK',
-    corConfirmar = '#2563eb',
+    corConfirmar = '#b91c1c',
     onConfirmar,
     onCancelar,
   }: DialogoAppProps) {
@@ -36,7 +36,7 @@ interface DialogoAppProps {
       >
         <div
           style={{
-            backgroundColor: 'white',
+            backgroundColor: '#ffffff',
             borderRadius: '12px',
             maxWidth: '400px',
             width: '100%',
@@ -47,8 +47,8 @@ interface DialogoAppProps {
         >
           <div
             style={{
-              backgroundColor: '#0f172a',
-              color: 'white',
+              backgroundColor: '#b91c1c',
+              color: '#ffffff',
               padding: '14px 20px',
               fontWeight: 'bold',
               fontSize: '1em',
@@ -60,7 +60,7 @@ interface DialogoAppProps {
           <div
             style={{
               padding: '20px',
-              color: '#334155',
+              color: '#1e293b',
               fontSize: '0.95em',
               lineHeight: '1.5',
             }}
@@ -82,7 +82,7 @@ interface DialogoAppProps {
                 style={{
                   padding: '8px 16px',
                   backgroundColor: '#e2e8f0',
-                  color: '#334155',
+                  color: '#1e293b',
                   border: 'none',
                   borderRadius: '6px',
                   cursor: 'pointer',
@@ -98,7 +98,7 @@ interface DialogoAppProps {
               style={{
                 padding: '8px 18px',
                 backgroundColor: corConfirmar,
-                color: 'white',
+                color: '#ffffff',
                 border: 'none',
                 borderRadius: '6px',
                 cursor: 'pointer',
