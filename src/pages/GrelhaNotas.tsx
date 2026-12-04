@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabase';
 import type { Atleta } from '../types';
 
@@ -15,20 +15,26 @@ export default function GrelhaNotas({ atletas }: GrelhaNotasProps) {
   const [opcoesMes, setOpcoesMes] = useState<string[]>([]);
   const [gerandoPDF, setGerandoPDF] = useState(false);
 
-  useEffect(() => { carregarDados(); }, []);
+  useEffect(() => { carregarEventos(); }, []);
 
   useEffect(() => {
     if (filtroTipo === 'semana' && opcoesSemana.length > 0 && !opcoesSemana.includes(filtroValor)) setFiltroValor(opcoesSemana[0]);
     else if (filtroTipo === 'mes' && opcoesMes.length > 0 && !opcoesMes.includes(filtroValor)) setFiltroValor(opcoesMes[0]);
   }, [filtroTipo, opcoesSemana, opcoesMes]);
 
-  const carregarDados = async () => {
-    const { data: evData } = await supabase.from('eventos').select('*').order('data', { ascending: true });
-    const { data: avData } = await supabase.from('avaliacoes').select('*');
+  const getWeekNumber = (d: Date) => {
+    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = date.getUTCDay() || 7;
+    date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+    return Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  };
 
-    if (evData && avData) {
+  const carregarEventos = async () => {
+    const { data: evData } = await supabase.from('eventos').select('*').order('data', { ascending: true });
+
+    if (evData) {
       setEventos(evData);
-      setAvaliacoes(avData);
 
       const semanasMap = new Map<string, string>();
       const mesesMap = new Map<string, string>();
@@ -54,23 +60,37 @@ export default function GrelhaNotas({ atletas }: GrelhaNotasProps) {
     }
   };
 
-  const getWeekNumber = (d: Date) => {
-    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-    const dayNum = date.getUTCDay() || 7;
-    date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-    const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-    return Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  };
+  const eventosFiltrados = useMemo(() => {
+    return eventos.filter(ev => {
+      const d = new Date(ev.data);
+      if (filtroTipo === 'semana') return `Semana ${getWeekNumber(d)} (${d.getFullYear()})` === filtroValor;
+      if (filtroTipo === 'mes') {
+        const nomeMes = d.toLocaleString('pt-PT', { month: 'long' });
+        return `${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)} ${d.getFullYear()}` === filtroValor;
+      }
+      return false;
+    });
+  }, [eventos, filtroTipo, filtroValor]);
 
-  const eventosFiltrados = eventos.filter(ev => {
-    const d = new Date(ev.data);
-    if (filtroTipo === 'semana') return `Semana ${getWeekNumber(d)} (${d.getFullYear()})` === filtroValor;
-    if (filtroTipo === 'mes') {
-      const nomeMes = d.toLocaleString('pt-PT', { month: 'long' });
-      return `${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)} ${d.getFullYear()}` === filtroValor;
-    }
-    return false;
-  });
+  // Carrega apenas as avaliações dos eventos visíveis no mês/semana selecionado (evita o limite de 1000 linhas do Supabase)
+  useEffect(() => {
+    const carregarAvaliacoesFiltradas = async () => {
+      const idsEventos = eventosFiltrados.map(ev => ev.id);
+      if (idsEventos.length === 0) {
+        setAvaliacoes([]);
+        return;
+      }
+
+      const { data: avData } = await supabase
+        .from('avaliacoes')
+        .select('*')
+        .in('evento_id', idsEventos);
+
+      if (avData) setAvaliacoes(avData);
+    };
+
+    carregarAvaliacoesFiltradas();
+  }, [eventosFiltrados]);
 
   const atletasOrdenados = [...atletas].sort((a, b) => {
     const numA = a.numero !== null && a.numero !== undefined ? a.numero : 999;
