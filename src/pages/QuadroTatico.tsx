@@ -47,6 +47,13 @@ interface PlanoGuardado {
   criado_em: string;
 }
 
+const GRUPOS_POSICAO: { chave: string; titulo: string; cor: string }[] = [
+  { chave: 'Guarda-Redes', titulo: 'GR', cor: '#d97706' },
+  { chave: 'Defesa', titulo: 'Defesas', cor: '#2563eb' },
+  { chave: 'Médio', titulo: 'Meio-Campo', cor: '#059669' },
+  { chave: 'Avançada', titulo: 'Avançadas', cor: '#dc2626' },
+];
+
 const FORMACOES_F9: Record<string, { x: number; y: number }[]> = {
   '1-3-3-2': [
     { x: 8, y: 50 },
@@ -115,6 +122,22 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     if (numA !== numB) return numA - numB;
     return a.nome.localeCompare(b.nome, 'pt-PT');
   });
+
+  // Agrupar atletas por posição (GR, Defesas, Meio-Campo, Avançadas, Outras)
+  const gruposAtletas = [
+    ...GRUPOS_POSICAO.map((g) => ({
+      ...g,
+      lista: atletasOrdenadas.filter((a) => a.posicao === g.chave),
+    })),
+    {
+      chave: 'Outras',
+      titulo: 'Outras',
+      cor: '#64748b',
+      lista: atletasOrdenadas.filter(
+        (a) => !GRUPOS_POSICAO.some((g) => g.chave === a.posicao)
+      ),
+    },
+  ].filter((g) => g.lista.length > 0);
 
   const frameAtual = frames[frameIndex] || frames[0];
 
@@ -217,7 +240,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     const fieldY = headerH;
     const fieldH = h - headerH - footerH;
 
-    // Cabeçalho
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, w, headerH);
     ctx.fillStyle = '#ffffff';
@@ -231,7 +253,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     ctx.textAlign = 'right';
     ctx.fillText(titulo.trim() || (modo === 'jogo' ? 'Plano de Jogo (F9)' : 'Plano de Treino'), w - 24, headerH / 2);
 
-    // Relvado com faixas
     ctx.fillStyle = '#15803d';
     ctx.fillRect(0, fieldY, w, fieldH);
     ctx.fillStyle = 'rgba(255,255,255,0.04)';
@@ -241,11 +262,9 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.fillRect(i * stripeW, fieldY, stripeW, fieldH);
     }
 
-    // Helpers de coordenadas (0-100 -> pixels do campo)
     const px = (x: number) => (x / 100) * w;
     const py = (y: number) => fieldY + (y / 100) * fieldH;
 
-    // Linhas do campo
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
     ctx.lineWidth = 3;
     ctx.strokeRect(px(2), py(3), px(96), (94 / 100) * fieldH);
@@ -265,7 +284,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.arc(px(50), py(50), 5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Áreas
       ctx.strokeRect(px(2), py(24), px(14), (52 / 100) * fieldH);
       ctx.strokeRect(px(2), py(37), px(5), (26 / 100) * fieldH);
       ctx.strokeRect(px(84), py(24), px(14), (52 / 100) * fieldH);
@@ -279,7 +297,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.fill();
     }
 
-    // Setas
     setas.forEach((s) => {
       const x1 = px(s.x1);
       const y1 = py(s.y1);
@@ -309,7 +326,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       ctx.restore();
     });
 
-    // Tokens (Atletas, Adversários, Bola, Cones)
     tokens.forEach((t) => {
       const cx = px(t.x);
       const cy = py(t.y);
@@ -339,7 +355,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
       } else {
-        // Círculo da jogadora / adversária
         ctx.beginPath();
         ctx.arc(cx, cy, 20, 0, Math.PI * 2);
         ctx.fillStyle = t.cor;
@@ -366,7 +381,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       }
     });
 
-    // Rodapé com descrição do passo
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, h - footerH, w, footerH);
     ctx.fillStyle = '#fde047';
@@ -421,11 +435,9 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
       const aguardar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-      // Pausa inicial no Passo 1
       desenharCenaNoCanvas(ctx, canvas.width, canvas.height, frames[0].tokens, frames[0].setas, 1, frames[0].descricao);
       await aguardar(600);
 
-      // Interpolar entre cada passo
       for (let i = 0; i < frames.length - 1; i++) {
         const origem = frames[i];
         const destino = frames[i + 1];
@@ -465,7 +477,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         await aguardar(400);
       }
 
-      // Pausa final no último passo
       const ultimo = frames[frames.length - 1];
       desenharCenaNoCanvas(ctx, canvas.width, canvas.height, ultimo.tokens, ultimo.setas, frames.length, ultimo.descricao);
       await aguardar(700);
@@ -1016,53 +1027,81 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
               </div>
             )}
 
-            <div style={{ maxHeight: '280px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              {atletasOrdenadas.map((a) => {
-                const convocada = convocadasIds.includes(a.id);
-                const emCampo = atletasEmCampoIds.includes(a.id);
+            {/* LISTAGEM AGRUPADA POR POSIÇÃO */}
+            <div style={{ maxHeight: '340px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', paddingRight: '2px' }}>
+              {gruposAtletas.map((grupo) => {
+                const convocadasNoGrupo = grupo.lista.filter((a) => convocadasIds.includes(a.id)).length;
                 return (
-                  <div
-                    key={a.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '6px 8px',
-                      borderRadius: '6px',
-                      backgroundColor: emCampo ? '#fef2f2' : convocada ? '#f0fdf4' : '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '0.85em',
-                    }}
-                  >
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', flex: 1 }}>
-                      {modo === 'jogo' && (
-                        <input
-                          type="checkbox"
-                          checked={convocada}
-                          onChange={() => toggleConvocada(a)}
-                        />
-                      )}
-                      <span style={{ fontWeight: '600', color: '#1e293b' }}>
-                        {a.numero ? `${a.numero} - ` : ''}{a.nome}
+                  <div key={grupo.chave} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '0.78em',
+                        fontWeight: 'bold',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.4px',
+                        color: grupo.cor,
+                        borderBottom: `1px solid ${grupo.cor}33`,
+                        paddingBottom: '3px',
+                      }}
+                    >
+                      <span>{grupo.titulo}:</span>
+                      <span style={{ color: '#64748b', fontWeight: '600' }}>
+                        {modo === 'jogo' ? `${convocadasNoGrupo}/${grupo.lista.length}` : grupo.lista.length}
                       </span>
-                    </label>
-                    {emCampo ? (
-                      <button
-                        onClick={() => removerTokenDoCampo(`atl_${a.id}`)}
-                        style={{ padding: '3px 7px', fontSize: '0.75em', backgroundColor: '#fee2e2', color: '#dc2626', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                      >
-                        Sair
-                      </button>
-                    ) : (
-                      (modo === 'treino' || convocada) && (
-                        <button
-                          onClick={() => adicionarAtletaAoCampo(a)}
-                          style={{ padding: '3px 7px', fontSize: '0.75em', backgroundColor: '#dbeafe', color: '#1d4ed8', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                    </div>
+
+                    {grupo.lista.map((a) => {
+                      const convocada = convocadasIds.includes(a.id);
+                      const emCampo = atletasEmCampoIds.includes(a.id);
+                      return (
+                        <div
+                          key={a.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '6px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: emCampo ? '#fef2f2' : convocada ? '#f0fdf4' : '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                            fontSize: '0.85em',
+                          }}
                         >
-                          + Campo
-                        </button>
-                      )
-                    )}
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', flex: 1 }}>
+                            {modo === 'jogo' && (
+                              <input
+                                type="checkbox"
+                                checked={convocada}
+                                onChange={() => toggleConvocada(a)}
+                              />
+                            )}
+                            <span style={{ fontWeight: '600', color: '#1e293b' }}>
+                              {a.numero ? `${a.numero} - ` : ''}{a.nome}
+                            </span>
+                          </label>
+                          {emCampo ? (
+                            <button
+                              onClick={() => removerTokenDoCampo(`atl_${a.id}`)}
+                              style={{ padding: '3px 7px', fontSize: '0.75em', backgroundColor: '#fee2e2', color: '#dc2626', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                            >
+                              Sair
+                            </button>
+                          ) : (
+                            (modo === 'treino' || convocada) && (
+                              <button
+                                onClick={() => adicionarAtletaAoCampo(a)}
+                                style={{ padding: '3px 7px', fontSize: '0.75em', backgroundColor: '#dbeafe', color: '#1d4ed8', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+                              >
+                                + Campo
+                              </button>
+                            )
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
