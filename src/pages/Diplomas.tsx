@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabase';
 import type { Atleta } from '../types';
 
@@ -9,20 +9,18 @@ export default function Diplomas() {
   const [opcoesMes, setOpcoesMes] = useState<string[]>([]);
   const [mesSelecionado, setMesSelecionado] = useState<string>('');
   const [gerandoPDF, setGerandoPDF] = useState(false);
-  
+
   const [idPreview, setIdPreview] = useState<string | null>(null);
 
-  useEffect(() => { carregarDados(); }, []);
+  useEffect(() => { carregarBase(); }, []);
 
-  const carregarDados = async () => {
+  const carregarBase = async () => {
     const { data: atlData } = await supabase.from('atletas').select('*').order('nome');
     const { data: evData } = await supabase.from('eventos').select('*').order('data', { ascending: true });
-    const { data: avData } = await supabase.from('avaliacoes').select('*');
 
-    if (atlData && evData && avData) {
-      setAtletas(atlData);
+    if (atlData) setAtletas(atlData);
+    if (evData) {
       setEventos(evData);
-      setAvaliacoes(avData);
 
       const mesesMap = new Map<string, string>();
       evData.forEach((ev: any) => {
@@ -39,20 +37,42 @@ export default function Diplomas() {
     }
   };
 
-  const atletasMerito = atletas.map(a => {
-    const eventosDoMes = eventos.filter(ev => {
+  const eventosDoMes = useMemo(() => {
+    return eventos.filter(ev => {
       const d = new Date(ev.data);
       const nomeMes = d.toLocaleString('pt-PT', { month: 'long' });
       return `${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)} ${d.getFullYear()}` === mesSelecionado;
     });
+  }, [eventos, mesSelecionado]);
 
+  // Carrega apenas as avaliações dos eventos do mês selecionado (evita o limite de 1000 linhas do Supabase)
+  useEffect(() => {
+    const carregarAvaliacoesDoMes = async () => {
+      const idsEventos = eventosDoMes.map(ev => ev.id);
+      if (idsEventos.length === 0) {
+        setAvaliacoes([]);
+        return;
+      }
+
+      const { data: avData } = await supabase
+        .from('avaliacoes')
+        .select('*')
+        .in('evento_id', idsEventos);
+
+      if (avData) setAvaliacoes(avData);
+    };
+
+    carregarAvaliacoesDoMes();
+  }, [eventosDoMes]);
+
+  const atletasMerito = atletas.map(a => {
     let somaMediasDiarias = 0;
     let diasComNota = 0;
 
     eventosDoMes.forEach(ev => {
       const avsDoEvento = avaliacoes.filter(av => av.evento_id === ev.id && av.atleta_id === a.id);
       const avsValidas = avsDoEvento.filter(av => av.nota !== null || av.motivo === 'Falta');
-      
+
       if (avsValidas.length > 0) {
         if (avsValidas.every(av => av.motivo === 'Falta')) {
           somaMediasDiarias += 0;
@@ -60,9 +80,8 @@ export default function Diplomas() {
         } else {
           const somaDia = avsValidas.reduce((acc, av) => acc + (av.nota !== null ? parseFloat(av.nota) : 0), 0);
           const mediaDia = somaDia / avsValidas.length;
-          
-          // Usa o valor arredondado à décima para calcular a média, igual à grelha
-          somaMediasDiarias += parseFloat(mediaDia.toFixed(1)); 
+
+          somaMediasDiarias += parseFloat(mediaDia.toFixed(1));
           diasComNota++;
         }
       }
@@ -77,7 +96,7 @@ export default function Diplomas() {
   const baixarDiplomas = () => {
     if (atletasMerito.length === 0) return alert('Nenhuma atleta atingiu a média 7.0 neste mês.');
     setGerandoPDF(true);
-    
+
     setTimeout(() => {
       const elemento = document.getElementById('area-diplomas');
       if (!elemento) return;
@@ -108,7 +127,7 @@ export default function Diplomas() {
 
   return (
     <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
-      
+
       {!gerandoPDF && (
         <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', marginBottom: '25px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px' }}>
           <div>
@@ -132,7 +151,7 @@ export default function Diplomas() {
             <h3 style={{ color: '#334155', margin: 0 }}>Atletas Elegíveis ({mesSelecionado}) - {atletasMerito.length}</h3>
             {atletasMerito.length > 0 && <span style={{ fontSize: '0.85em', color: '#64748b' }}>Clique numa atleta para pré-visualizar o seu diploma</span>}
           </div>
-          
+
           {atletasMerito.length === 0 ? (
             <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '8px', textAlign: 'center', color: '#94a3b8' }}>
               Nenhuma atleta com média superior a 7.0 neste mês.
@@ -142,18 +161,18 @@ export default function Diplomas() {
               {atletasMerito.map(a => {
                 const isSelected = a.id === atletaPreview?.id;
                 return (
-                  <div 
-                    key={a.id} 
+                  <div
+                    key={a.id}
                     onClick={() => setIdPreview(a.id)}
-                    style={{ 
-                      backgroundColor: isSelected ? '#fef08a' : '#fef9c3', 
-                      border: `1px solid ${isSelected ? '#eab308' : '#fde047'}`, 
-                      padding: '10px 15px', 
-                      borderRadius: '6px', 
-                      color: '#854d0e', 
-                      fontWeight: 'bold', 
-                      display: 'flex', 
-                      justifyContent: 'space-between', 
+                    style={{
+                      backgroundColor: isSelected ? '#fef08a' : '#fef9c3',
+                      border: `1px solid ${isSelected ? '#eab308' : '#fde047'}`,
+                      padding: '10px 15px',
+                      borderRadius: '6px',
+                      color: '#854d0e',
+                      fontWeight: 'bold',
+                      display: 'flex',
+                      justifyContent: 'space-between',
                       minWidth: '220px',
                       cursor: 'pointer',
                       boxShadow: isSelected ? '0 0 0 2px #eab308' : 'none',
@@ -161,7 +180,7 @@ export default function Diplomas() {
                       transition: 'all 0.2s ease'
                     }}
                   >
-                    <span>{a.nome}</span> 
+                    <span>{a.nome}</span>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       ⭐ {a.media.toFixed(2)}
                       <span style={{ fontSize: '0.8em', color: isSelected ? '#ca8a04' : '#a16207', fontWeight: 'normal' }}>
@@ -179,14 +198,14 @@ export default function Diplomas() {
       {!gerandoPDF && atletaPreview && (
         <div style={{ backgroundColor: '#f8fafc', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.05)' }}>
           <h3 style={{ margin: '0 0 15px 0', color: '#475569', textAlign: 'center' }}>👀 Pré-visualização do Diploma ({atletaPreview.nome})</h3>
-          
+
           <div style={{ width: '100%', overflowX: 'auto', display: 'flex', justifyContent: 'center', paddingBottom: '10px' }}>
-            <div style={{ 
-              width: '280mm', 
-              height: '190mm', 
-              minWidth: '280mm', 
-              backgroundColor: 'white', 
-              boxSizing: 'border-box', 
+            <div style={{
+              width: '280mm',
+              height: '190mm',
+              minWidth: '280mm',
+              backgroundColor: 'white',
+              boxSizing: 'border-box',
               padding: '10mm',
               boxShadow: '0 10px 25px rgba(0,0,0,0.15)',
               borderRadius: '4px',
@@ -195,7 +214,7 @@ export default function Diplomas() {
               marginBottom: '-28.5mm'
             }}>
               <div style={{ border: '6px double #eab308', borderRadius: '15px', width: '100%', height: '100%', padding: '15px 30px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fafaf9' }}>
-                
+
                 <div style={{ textAlign: 'center' }}>
                   <img src="/logor.png" alt="Logo" style={{ height: '70px', marginBottom: '5px' }} onError={(e) => e.currentTarget.style.display = 'none'} />
                   <h1 style={{ margin: 0, fontSize: '1.4em', color: '#0f172a', textTransform: 'uppercase', fontFamily: 'serif' }}>Clube União Desportivo Leverense</h1>
@@ -205,15 +224,15 @@ export default function Diplomas() {
                 <div style={{ textAlign: 'center', maxWidth: '85%' }}>
                   <h1 style={{ fontSize: '3.2em', color: '#eab308', margin: '0 0 5px 0', fontFamily: 'serif', fontStyle: 'italic' }}>Diploma de Mérito</h1>
                   <h2 style={{ fontSize: '1.4em', color: '#1e293b', margin: '0 0 10px 0', textTransform: 'uppercase', letterSpacing: '2px' }}>Atleta Destaque do Mês</h2>
-                  
+
                   <p style={{ fontSize: '1.1em', color: '#334155', margin: '0 0 10px 0', lineHeight: '1.4' }}>
                     O Clube União Desportivo Leverense tem o orgulho de atribuir este diploma a
                   </p>
-                  
+
                   <h2 style={{ fontSize: '2.2em', color: '#0f172a', margin: '5px 0', borderBottom: '2px solid #cbd5e1', paddingBottom: '5px', display: 'inline-block', minWidth: '80%' }}>
                     {atletaPreview.nome_completo || atletaPreview.nome}
                   </h2>
-                  
+
                   <p style={{ fontSize: '1.1em', color: '#334155', margin: '10px 0 0 0', lineHeight: '1.4' }}>
                     em reconhecimento pelo seu empenho, dedicação, espírito de equipa e excelente desempenho desportivo demonstrados ao longo do mês de <strong>{mesSelecionado.split(' ')[0]}</strong>.
                   </p>
@@ -231,7 +250,7 @@ export default function Diplomas() {
                     <div style={{ fontSize: '0.85em', color: '#475569' }}>Treinadora</div>
                   </div>
                 </div>
-                
+
               </div>
             </div>
           </div>
@@ -240,19 +259,19 @@ export default function Diplomas() {
 
       <div id="area-diplomas" style={{ position: gerandoPDF ? 'relative' : 'absolute', left: gerandoPDF ? 'auto' : '-9999px', top: 0 }}>
         {atletasMerito.map((atleta, index) => (
-          <div key={atleta.id} style={{ 
-            width: '280mm', 
-            height: '190mm', 
-            backgroundColor: 'white', 
-            boxSizing: 'border-box', 
-            padding: '8mm', 
-            pageBreakAfter: index === atletasMerito.length - 1 ? 'auto' : 'always', 
-            display: 'flex', 
+          <div key={atleta.id} style={{
+            width: '280mm',
+            height: '190mm',
+            backgroundColor: 'white',
+            boxSizing: 'border-box',
+            padding: '8mm',
+            pageBreakAfter: index === atletasMerito.length - 1 ? 'auto' : 'always',
+            display: 'flex',
             flexDirection: 'column',
             margin: '0 auto'
           }}>
             <div style={{ border: '6px double #eab308', borderRadius: '15px', width: '100%', height: '100%', padding: '15px 30px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#fafaf9' }}>
-              
+
               <div style={{ textAlign: 'center' }}>
                 <img src="/logor.png" alt="Logo" style={{ height: '70px', marginBottom: '5px' }} onError={(e) => e.currentTarget.style.display = 'none'} />
                 <h1 style={{ margin: 0, fontSize: '1.4em', color: '#0f172a', textTransform: 'uppercase', fontFamily: 'serif' }}>Clube União Desportivo Leverense</h1>
@@ -262,15 +281,15 @@ export default function Diplomas() {
               <div style={{ textAlign: 'center', maxWidth: '85%' }}>
                 <h1 style={{ fontSize: '3.2em', color: '#eab308', margin: '0 0 5px 0', fontFamily: 'serif', fontStyle: 'italic' }}>Diploma de Mérito</h1>
                 <h2 style={{ fontSize: '1.4em', color: '#1e293b', margin: '0 0 10px 0', textTransform: 'uppercase', letterSpacing: '2px' }}>Atleta Destaque do Mês</h2>
-                
+
                 <p style={{ fontSize: '1.1em', color: '#334155', margin: '0 0 10px 0', lineHeight: '1.4' }}>
                   O Clube União Desportivo Leverense tem o orgulho de atribuir este diploma a
                 </p>
-                
+
                 <h2 style={{ fontSize: '2.2em', color: '#0f172a', margin: '5px 0', borderBottom: '2px solid #cbd5e1', paddingBottom: '5px', display: 'inline-block', minWidth: '80%' }}>
                   {atleta.nome_completo || atleta.nome}
                 </h2>
-                
+
                 <p style={{ fontSize: '1.1em', color: '#334155', margin: '10px 0 0 0', lineHeight: '1.4' }}>
                   em reconhecimento pelo seu empenho, dedicação, espírito de equipa e excelente desempenho desportivo demonstrados ao longo do mês de <strong>{mesSelecionado.split(' ')[0]}</strong>.
                 </p>
@@ -288,7 +307,7 @@ export default function Diplomas() {
                   <div style={{ fontSize: '0.85em', color: '#475569' }}>Treinadora</div>
                 </div>
               </div>
-              
+
             </div>
           </div>
         ))}

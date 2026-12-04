@@ -8,11 +8,11 @@ interface RelatorioProps {
 
 export default function Relatorio({ atletas }: RelatorioProps) {
   const [avaliacoes, setAvaliacoes] = useState<any[]>([]);
-  const [treinadores, setTreinadores] = useState<{id: string, nome: string}[]>([]);
-  
+  const [treinadores, setTreinadores] = useState<{ id: string; nome: string }[]>([]);
+
   const [tipoView, setTipoView] = useState<'global' | 'individual'>('global');
   const [atletaSelecionada, setAtletaSelecionada] = useState<string>('');
-  
+
   const [filtroTipo, setFiltroTipo] = useState<'epoca' | 'mes' | 'semana'>('epoca');
   const [filtroValor, setFiltroValor] = useState<string>('');
   const [opcoesSemana, setOpcoesSemana] = useState<string[]>([]);
@@ -25,42 +25,104 @@ export default function Relatorio({ atletas }: RelatorioProps) {
     else if (filtroTipo === 'mes' && opcoesMes.length > 0 && !opcoesMes.includes(filtroValor)) setFiltroValor(opcoesMes[0]);
   }, [filtroTipo, opcoesSemana, opcoesMes]);
 
-  const carregarDados = async () => {
-    const { data: avData } = await supabase.from('avaliacoes').select('nota, motivo, atleta_id, treinador_id, eventos(id, data, tipo, adversario), treinador:utilizadores(nome)');
-    if (avData) {
-      setAvaliacoes(avData);
-      const tMap = new Map<string, string>(); const semanasMap = new Map<string, string>(); const mesesMap = new Map<string, string>();
-      avData.forEach((av: any) => {
-        if (av.treinador?.nome) tMap.set(av.treinador_id, av.treinador.nome.split(' ')[0]);
-        if (av.eventos?.data) {
-          const d = new Date(av.eventos.data); const w = getWeekNumber(d); const yr = d.getFullYear(); const mo = d.getMonth() + 1;
-          semanasMap.set(`${yr}-${w.toString().padStart(2, '0')}`, `Semana ${w} (${yr})`);
-          mesesMap.set(`${yr}-${mo.toString().padStart(2, '0')}`, `${d.toLocaleString('pt-PT', { month: 'long' }).charAt(0).toUpperCase() + d.toLocaleString('pt-PT', { month: 'long' }).slice(1)} ${yr}`);
-        }
-      });
-      setTreinadores(Array.from(tMap.entries()).map(([id, nome]) => ({ id, nome })));
-      setOpcoesSemana(Array.from(semanasMap.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(e => e[1]));
-      setOpcoesMes(Array.from(mesesMap.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(e => e[1]));
-    }
-  };
-
   const getWeekNumber = (d: Date) => {
-    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const dayNum = date.getUTCDay() || 7; date.setUTCDate(date.getUTCDate() + 4 - dayNum); const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+    const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = date.getUTCDay() || 7;
+    date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
     return Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
   };
 
+  // Carrega todas as avaliações em blocos de 1000 para ultrapassar o limite padrão do Supabase
+  const carregarDados = async () => {
+    const todasAvaliacoes: any[] = [];
+    const tamanhoBloco = 1000;
+    let inicio = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('avaliacoes')
+        .select('nota, motivo, atleta_id, treinador_id, eventos(id, data, tipo, adversario), treinador:utilizadores(nome)')
+        .range(inicio, inicio + tamanhoBloco - 1);
+
+      if (error || !data || data.length === 0) break;
+      todasAvaliacoes.push(...data);
+      if (data.length < tamanhoBloco) break;
+      inicio += tamanhoBloco;
+    }
+
+    setAvaliacoes(todasAvaliacoes);
+
+    const tMap = new Map<string, string>();
+    const semanasMap = new Map<string, string>();
+    const mesesMap = new Map<string, string>();
+
+    todasAvaliacoes.forEach((av: any) => {
+      if (av.treinador?.nome) tMap.set(av.treinador_id, av.treinador.nome.split(' ')[0]);
+      if (av.eventos?.data) {
+        const d = new Date(av.eventos.data);
+        const w = getWeekNumber(d);
+        const yr = d.getFullYear();
+        const mo = d.getMonth() + 1;
+        semanasMap.set(`${yr}-${w.toString().padStart(2, '0')}`, `Semana ${w} (${yr})`);
+        const nomeMes = d.toLocaleString('pt-PT', { month: 'long' });
+        mesesMap.set(`${yr}-${mo.toString().padStart(2, '0')}`, `${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)} ${yr}`);
+      }
+    });
+
+    setTreinadores(Array.from(tMap.entries()).map(([id, nome]) => ({ id, nome })));
+    setOpcoesSemana(Array.from(semanasMap.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(e => e[1]));
+    setOpcoesMes(Array.from(mesesMap.entries()).sort((a, b) => b[0].localeCompare(a[0])).map(e => e[1]));
+  };
+
   const avaliacoesFiltradas = avaliacoes.filter(av => {
-    if (!av.eventos) return false; if (filtroTipo === 'epoca') return true;
+    if (!av.eventos) return false;
+    if (filtroTipo === 'epoca') return true;
     const d = new Date(av.eventos.data);
     if (filtroTipo === 'semana') return `Semana ${getWeekNumber(d)} (${d.getFullYear()})` === filtroValor;
-    if (filtroTipo === 'mes') return `${d.toLocaleString('pt-PT', { month: 'long' }).charAt(0).toUpperCase() + d.toLocaleString('pt-PT', { month: 'long' }).slice(1)} ${d.getFullYear()}` === filtroValor;
+    if (filtroTipo === 'mes') {
+      const nomeMes = d.toLocaleString('pt-PT', { month: 'long' });
+      return `${nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)} ${d.getFullYear()}` === filtroValor;
+    }
     return true;
   });
 
+  // Calcula a média dos valores diários arredondados à décima (igual à Grelha e ao Painel da Atleta)
+  const calcularMediaPorEventos = (avsAtleta: any[]): number | null => {
+    const porEvento = new Map<string, any[]>();
+    avsAtleta.forEach(av => {
+      const evId = av.eventos?.id;
+      if (!evId) return;
+      if (!porEvento.has(evId)) porEvento.set(evId, []);
+      porEvento.get(evId)!.push(av);
+    });
+
+    let somaMediasDiarias = 0;
+    let diasComNota = 0;
+
+    porEvento.forEach(avsEvento => {
+      const validas = avsEvento.filter(av => av.nota !== null || av.motivo === 'Falta');
+      if (validas.length === 0) return;
+
+      if (validas.every(av => av.motivo === 'Falta')) {
+        somaMediasDiarias += 0;
+        diasComNota++;
+      } else {
+        const somaDia = validas.reduce((acc, av) => acc + (av.nota !== null ? parseFloat(av.nota) : 0), 0);
+        const mediaDia = somaDia / validas.length;
+        somaMediasDiarias += parseFloat(mediaDia.toFixed(1));
+        diasComNota++;
+      }
+    });
+
+    return diasComNota > 0 ? somaMediasDiarias / diasComNota : null;
+  };
+
   const atletasComMedias = atletas.map(atleta => {
-    const avaliacoesValidas = avaliacoesFiltradas.filter(av => av.atleta_id === atleta.id && (av.nota !== null || av.motivo === 'Falta'));
-    const somaGlobal = avaliacoesValidas.reduce((sum, av) => sum + (av.nota !== null ? parseFloat(av.nota) : 0), 0);
-    const mediaGlobal = avaliacoesValidas.length > 0 ? somaGlobal / avaliacoesValidas.length : null;
+    const avsAtleta = avaliacoesFiltradas.filter(av => av.atleta_id === atleta.id);
+    const avaliacoesValidas = avsAtleta.filter(av => av.nota !== null || av.motivo === 'Falta');
+    const mediaGlobal = calcularMediaPorEventos(avsAtleta);
+
     const mediasTreinador: Record<string, number | null> = {};
     treinadores.forEach(t => {
       const avsTreinador = avaliacoesValidas.filter(av => av.treinador_id === t.id);
@@ -68,13 +130,17 @@ export default function Relatorio({ atletas }: RelatorioProps) {
       mediasTreinador[t.id] = avsTreinador.length > 0 ? somaTreinador / avsTreinador.length : null;
     });
     return { ...atleta, mediaGlobal, mediasTreinador };
-  }).sort((a, b) => { const valA = a.mediaGlobal ?? -1; const valB = b.mediaGlobal ?? -1; if (valA !== valB) return valB - valA; return a.nome.localeCompare(b.nome, 'pt-PT'); });
+  }).sort((a, b) => {
+    const valA = a.mediaGlobal ?? -1;
+    const valB = b.mediaGlobal ?? -1;
+    if (valA !== valB) return valB - valA;
+    return a.nome.localeCompare(b.nome, 'pt-PT');
+  });
 
   const atletaSelDados = atletas.find(a => a.id === atletaSelecionada);
   const avaliacoesAtletaIndividual = avaliacoesFiltradas.filter(av => av.atleta_id === atletaSelecionada);
-  const avaliacoesValidasIndividual = avaliacoesAtletaIndividual.filter(av => av.nota !== null || av.motivo === 'Falta');
-  const somaInd = avaliacoesValidasIndividual.reduce((sum, av) => sum + (av.nota !== null ? parseFloat(av.nota) : 0), 0);
-  const mediaInd = avaliacoesValidasIndividual.length > 0 ? (somaInd / avaliacoesValidasIndividual.length).toFixed(2) : '-';
+  const mediaIndNum = calcularMediaPorEventos(avaliacoesAtletaIndividual);
+  const mediaInd = mediaIndNum !== null ? mediaIndNum.toFixed(2) : '-';
 
   const eventosIndividuaisMap = new Map<string, any>();
   avaliacoesAtletaIndividual.forEach(av => {
@@ -173,7 +239,8 @@ export default function Relatorio({ atletas }: RelatorioProps) {
                         <td style={{ padding: '10px', borderBottom: '1px solid #f1f5f9', fontWeight: 'bold', color: '#334155' }}>{new Date(ev.data).toLocaleDateString('pt-PT')}</td>
                         <td style={{ padding: '10px', borderBottom: '1px solid #f1f5f9' }}><span style={{ color: ev.tipo.includes('Jogo') ? '#ef4444' : '#10b981', fontWeight: '600' }}>{ev.tipo}</span>{ev.adversario && <span style={{ color: '#64748b' }}> 🆚 {ev.adversario}</span>}</td>
                         {treinadores.map(t => {
-                          const nota = ev.notas[t.id]; const isNumeric = !isNaN(parseFloat(nota));
+                          const nota = ev.notas[t.id];
+                          const isNumeric = !isNaN(parseFloat(nota));
                           return <td key={t.id} style={{ padding: '10px', borderBottom: '1px solid #f1f5f9', textAlign: 'center', fontWeight: isNumeric ? 'bold' : 'normal', color: isNumeric ? '#f59e0b' : '#94a3b8' }}>{nota || '-'}</td>;
                         })}
                       </tr>
