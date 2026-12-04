@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../supabase';
 import type { Atleta } from '../types';
+import DialogoApp from '../components/DialogoApp';
 
 export default function Diplomas() {
   const [atletas, setAtletas] = useState<Atleta[]>([]);
@@ -11,6 +12,7 @@ export default function Diplomas() {
   const [gerandoPDF, setGerandoPDF] = useState(false);
 
   const [idPreview, setIdPreview] = useState<string | null>(null);
+  const [alertaAberto, setAlertaAberto] = useState(false);
 
   useEffect(() => { carregarBase(); }, []);
 
@@ -45,7 +47,6 @@ export default function Diplomas() {
     });
   }, [eventos, mesSelecionado]);
 
-  // Carrega apenas as avaliações dos eventos do mês selecionado (evita o limite de 1000 linhas do Supabase)
   useEffect(() => {
     const carregarAvaliacoesDoMes = async () => {
       const idsEventos = eventosDoMes.map(ev => ev.id);
@@ -94,7 +95,10 @@ export default function Diplomas() {
   const atletaPreview = atletasMerito.find(a => a.id === idPreview) || (atletasMerito.length > 0 ? atletasMerito[0] : null);
 
   const baixarDiplomas = () => {
-    if (atletasMerito.length === 0) return alert('Nenhuma atleta atingiu a média 7.0 neste mês.');
+    if (atletasMerito.length === 0) {
+      setAlertaAberto(true);
+      return;
+    }
     setGerandoPDF(true);
 
     setTimeout(() => {
@@ -127,6 +131,14 @@ export default function Diplomas() {
 
   return (
     <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
+      <DialogoApp
+        aberto={alertaAberto}
+        titulo="Sem Diplomas"
+        mensagem="Nenhuma atleta atingiu a média 7.0 neste mês."
+        tipo="alerta"
+        corConfirmar="#f59e0b"
+        onConfirmar={() => setAlertaAberto(false)}
+      />
 
       {!gerandoPDF && (
         <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', marginBottom: '25px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px' }}>

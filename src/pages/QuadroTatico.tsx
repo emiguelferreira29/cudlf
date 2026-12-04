@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import type { Atleta } from '../types';
+import DialogoApp from '../components/DialogoApp';
 
 interface QuadroTaticoProps {
   atletas: Atleta[];
@@ -47,6 +48,16 @@ interface PlanoGuardado {
   criado_em: string;
 }
 
+interface DialogoState {
+  aberto: boolean;
+  titulo: string;
+  mensagem: string;
+  tipo: 'alerta' | 'confirmacao';
+  textoConfirmar?: string;
+  corConfirmar?: string;
+  onConfirmar: () => void;
+}
+
 const GRUPOS_POSICAO: { chave: string; titulo: string; cor: string }[] = [
   { chave: 'Guarda-Redes', titulo: 'GR', cor: '#d97706' },
   { chave: 'Defesa', titulo: 'Defesas', cor: '#2563eb' },
@@ -54,7 +65,6 @@ const GRUPOS_POSICAO: { chave: string; titulo: string; cor: string }[] = [
   { chave: 'Avançada', titulo: 'Avançadas', cor: '#dc2626' },
 ];
 
-// Formações de Futebol de 9 (índice 0 = GR; índices 1..8 = 8 jogadoras de campo)
 const FORMACOES_F9: Record<string, { x: number; y: number }[]> = {
   '2-5-1': [
     { x: 8, y: 50 },
@@ -104,23 +114,63 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
   const [convocadasIds, setConvocadasIds] = useState<string[]>([]);
 
-  // Estado do campo + Histórico para Undo
   const [tokens, setTokens] = useState<Token[]>(criarTokensIniciais());
   const [setas, setSetas] = useState<Seta[]>([]);
   const [historico, setHistorico] = useState<EstadoCampo[]>([]);
 
-  // Exportação PDF
   const [gerandoPDF, setGerandoPDF] = useState(false);
   const [imagemCampoPDF, setImagemCampoPDF] = useState<string>('');
 
-  // Ferramentas e interação
   const [ferramenta, setFerramenta] = useState<'mover' | 'passe' | 'movimento'>('mover');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [setaTemp, setSetaTemp] = useState<Seta | null>(null);
 
+  const [dialogo, setDialogo] = useState<DialogoState>({
+    aberto: false,
+    titulo: '',
+    mensagem: '',
+    tipo: 'alerta',
+    onConfirmar: () => {},
+  });
+
   const campoRef = useRef<HTMLDivElement | null>(null);
   const snapshotAntesDragRef = useRef<EstadoCampo | null>(null);
   const moveuDuranteDragRef = useRef<boolean>(false);
+
+  const fecharDialogo = () => setDialogo((prev) => ({ ...prev, aberto: false }));
+
+  const mostrarAlerta = (tituloMsg: string, mensagem: string, cor = '#2563eb') => {
+    setDialogo({
+      aberto: true,
+      titulo: tituloMsg,
+      mensagem,
+      tipo: 'alerta',
+      textoConfirmar: 'OK',
+      corConfirmar: cor,
+      onConfirmar: fecharDialogo,
+    });
+  };
+
+  const mostrarConfirmacao = (
+    tituloMsg: string,
+    mensagem: string,
+    acao: () => void,
+    textoConfirmar = 'Confirmar',
+    corConfirmar = '#dc2626'
+  ) => {
+    setDialogo({
+      aberto: true,
+      titulo: tituloMsg,
+      mensagem,
+      tipo: 'confirmacao',
+      textoConfirmar,
+      corConfirmar,
+      onConfirmar: () => {
+        fecharDialogo();
+        acao();
+      },
+    });
+  };
 
   const atletasOrdenadas = [...atletas].sort((a, b) => {
     const numA = a.numero ?? 999;
@@ -148,7 +198,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     carregarPlanos();
   }, []);
 
-  // --- HISTÓRICO (UNDO) E LIMPAR ---
   const registarHistorico = (tAtuais = tokens, sAtuais = setas) => {
     const copia: EstadoCampo = {
       tokens: tAtuais.map((t) => ({ ...t })),
@@ -172,7 +221,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setSetas([]);
   };
 
-  // --- SUPABASE (GUARDAR / CARREGAR) ---
   const carregarPlanos = async () => {
     const { data } = await supabase
       .from('planos_taticos')
@@ -182,7 +230,9 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   };
 
   const guardarPlano = async () => {
-    if (!titulo.trim()) return alert('Indique um título para o plano antes de guardar.');
+    if (!titulo.trim()) {
+      return mostrarAlerta('Título em falta', 'Indique um título para o plano antes de guardar.', '#f59e0b');
+    }
     setAGuardar(true);
 
     const payload = {
@@ -194,14 +244,14 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
     if (planoAtualId) {
       const { error } = await supabase.from('planos_taticos').update(payload).eq('id', planoAtualId);
-      if (error) alert('Erro ao atualizar: ' + error.message);
-      else alert('Plano atualizado com sucesso!');
+      if (error) mostrarAlerta('Erro ao atualizar', error.message, '#dc2626');
+      else mostrarAlerta('Plano Atualizado', 'As alterações ao plano foram guardadas com sucesso.', '#10b981');
     } else {
       const { data, error } = await supabase.from('planos_taticos').insert([payload]).select().single();
-      if (error) alert('Erro ao guardar: ' + error.message);
+      if (error) mostrarAlerta('Erro ao guardar', error.message, '#dc2626');
       else {
         if (data) setPlanoAtualId(data.id);
-        alert('Plano guardado com sucesso!');
+        mostrarAlerta('Plano Guardado', 'O plano foi guardado com sucesso.', '#10b981');
       }
     }
 
@@ -227,11 +277,18 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setTipoCampo(plano.dados.tipoCampo || 'inteiro');
   };
 
-  const apagarPlano = async (id: string) => {
-    if (!window.confirm('Eliminar este plano guardado?')) return;
-    await supabase.from('planos_taticos').delete().eq('id', id);
-    if (planoAtualId === id) novoPlano();
-    carregarPlanos();
+  const apagarPlano = (id: string) => {
+    mostrarConfirmacao(
+      'Eliminar Plano',
+      'Tem a certeza que pretende eliminar este plano guardado? Esta ação não pode ser desfeita.',
+      async () => {
+        await supabase.from('planos_taticos').delete().eq('id', id);
+        if (planoAtualId === id) novoPlano();
+        carregarPlanos();
+      },
+      'Eliminar',
+      '#dc2626'
+    );
   };
 
   const novoPlano = () => {
@@ -244,7 +301,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setHistorico([]);
   };
 
-  // --- GERAR IMAGEM DO CAMPO EM ALTA DEFINIÇÃO (CANVAS) ---
   const gerarDataUrlCampo = (): string => {
     const canvas = document.createElement('canvas');
     const w = 1280;
@@ -385,7 +441,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     return canvas.toDataURL('image/jpeg', 0.95);
   };
 
-  // --- EXPORTAR JPG (APENAS CAMPO + EQUIPA TITULAR) ---
   const exportarJPG = () => {
     const dataUrl = gerarDataUrlCampo();
     if (!dataUrl) return;
@@ -396,7 +451,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     a.click();
   };
 
-  // --- EXPORTAR PDF (CAMPO + SUPLENTES FORA DO MAPA + NOTAS) ---
   const exportarPDF = () => {
     const dataUrl = gerarDataUrlCampo();
     if (!dataUrl) return;
@@ -439,7 +493,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     }, 200);
   };
 
-  // --- POSIÇÃO AUTOMÁTICA E CONVOCATÓRIA ---
   const obterPosicaoLivre = (atleta: Atleta, tokensAtuais: Token[]) => {
     const coords = FORMACOES_F9[formacao] || FORMACOES_F9['2-5-1'];
     const atletasNoCampo = tokensAtuais.filter((t) => t.tipo === 'atleta');
@@ -485,7 +538,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
       }
     } else {
       if (modo === 'jogo' && convocadasIds.length >= 16) {
-        return alert('Limite máximo de 16 atletas convocadas por jogo atingido.');
+        return mostrarAlerta('Limite de Convocatória', 'O limite máximo é de 16 atletas convocadas por jogo.', '#f59e0b');
       }
       setConvocadasIds([...convocadasIds, atleta.id]);
 
@@ -499,7 +552,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
   const adicionarAtletaAoCampo = (atleta: Atleta) => {
     if (atletasEmCampoIds.includes(atleta.id)) return;
     if (modo === 'jogo' && atletasEmCampoIds.length >= 9) {
-      return alert('No Futebol de 9 só podem estar 9 atletas em campo. Retire uma atleta primeiro.');
+      return mostrarAlerta('Equipa Titular Completa', 'No Futebol de 9 só podem estar 9 atletas em campo. Retire uma atleta primeiro.', '#f59e0b');
     }
     registarHistorico();
     setTokens((prev) => [...prev, criarTokenAtleta(atleta, prev)]);
@@ -510,7 +563,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setTokens((prev) => prev.filter((t) => t.id !== tokenId));
   };
 
-  // Define o esquema tático sem adicionar jogadoras automaticamente; reorganiza apenas quem já está em campo
   const aplicarFormacaoF9 = (nomeFormacao: string) => {
     setFormacao(nomeFormacao);
     const coords = FORMACOES_F9[nomeFormacao];
@@ -565,7 +617,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
     setSetas([]);
   };
 
-  // --- INTERAÇÃO NO CAMPO ---
   const obterCoordenadasCampo = (clientX: number, clientY: number) => {
     if (!campoRef.current) return { x: 50, y: 50 };
     const rect = campoRef.current.getBoundingClientRect();
@@ -633,6 +684,17 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      <DialogoApp
+        aberto={dialogo.aberto}
+        titulo={dialogo.titulo}
+        mensagem={dialogo.mensagem}
+        tipo={dialogo.tipo}
+        textoConfirmar={dialogo.textoConfirmar}
+        corConfirmar={dialogo.corConfirmar}
+        onConfirmar={dialogo.onConfirmar}
+        onCancelar={fecharDialogo}
+      />
+
       {/* BARRA SUPERIOR */}
       <div style={{ backgroundColor: 'white', padding: '18px', borderRadius: '10px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -673,11 +735,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
 
       {/* CONTEÚDO PRINCIPAL */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px', alignItems: 'start' }}>
-        
-        {/* COLUNA DO CAMPO */}
         <div style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          
-          {/* BARRA DE FERRAMENTAS DO CAMPO */}
           <div style={{ backgroundColor: 'white', padding: '12px', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.08)', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               <button onClick={() => setFerramenta('mover')} style={btnStyle(ferramenta === 'mover')}>✋ Mover</button>
@@ -720,7 +778,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
             </span>
           </div>
 
-          {/* MAPA DO CAMPO INTERATIVO */}
           <div
             ref={campoRef}
             onPointerDown={handleCampoPointerDown}
@@ -922,7 +979,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
               </div>
             )}
 
-            {/* LISTAGEM AGRUPADA POR POSIÇÃO */}
             <div style={{ maxHeight: '340px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', paddingRight: '2px' }}>
               {gruposAtletas.map((grupo) => {
                 const convocadasNoGrupo = grupo.lista.filter((a) => convocadasIds.includes(a.id)).length;
@@ -1059,7 +1115,7 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
         )}
       </div>
 
-      {/* ÁREA OCULTA PARA GERAÇÃO DO PDF (CAMPO + SUPLENTES FORA DO MAPA) */}
+      {/* ÁREA OCULTA PARA GERAÇÃO DO PDF */}
       <div style={{ position: 'fixed', left: '-9999px', top: 0 }}>
         <div
           id="area-pdf-tatico"
@@ -1071,7 +1127,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
             fontFamily: 'system-ui, sans-serif',
           }}
         >
-          {/* Cabeçalho Oficial */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', marginBottom: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <img
@@ -1091,7 +1146,6 @@ export default function QuadroTatico({ atletas }: QuadroTaticoProps) {
             </div>
           </div>
 
-          {/* Corpo: Mapa do Campo à esquerda + Suplentes e Notas à direita */}
           <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
             <div style={{ flex: '1 1 70%' }}>
               {imagemCampoPDF && (

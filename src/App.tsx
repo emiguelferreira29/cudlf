@@ -24,68 +24,17 @@ type ViewState =
   | 'tatica';
 
 export default function App() {
-  const [user, setUser] = useState<Utilizador | null>(() => {
-    const salvo = localStorage.getItem('clube_user');
-    try { return salvo ? JSON.parse(salvo) : null; } catch { return null; }
-  });
-
-  const [eventoSelecionado, setEventoSelecionado] = useState<Evento | null>(() => {
-    const salvo = localStorage.getItem('clube_evento');
-    try { return salvo ? JSON.parse(salvo) : null; } catch { return null; }
-  });
-
-  const [view, setView] = useState<ViewState>(() => {
-    const utilizadorSalvo = localStorage.getItem('clube_user');
-    const viewSalva = localStorage.getItem('clube_view') as ViewState;
-    const eventoSalvo = localStorage.getItem('clube_evento');
-
-    if (!utilizadorSalvo) return 'login';
-
-    try {
-      const u = JSON.parse(utilizadorSalvo);
-      if (u.perfil === 'atleta') return 'atleta';
-    } catch {}
-
-    if (viewSalva === 'evento' && eventoSalvo) return 'evento';
-    if (['dashboard', 'admin', 'relatorio', 'grelha', 'diplomas', 'tatica'].includes(viewSalva)) return viewSalva;
-    return 'dashboard';
-  });
-
+  // Inicia sempre sem sessão para abrir na página de Login
+  const [user, setUser] = useState<Utilizador | null>(null);
+  const [eventoSelecionado, setEventoSelecionado] = useState<Evento | null>(null);
+  const [view, setView] = useState<ViewState>('login');
   const [atletas, setAtletas] = useState<Atleta[]>([]);
 
   useEffect(() => {
     if (user && user.perfil !== 'atleta') {
       fetchAtletas();
-      supabase.from('utilizadores').select('*').eq('id', user.id).single().then(({ data }) => {
-        if (data) {
-          setUser(data);
-          localStorage.setItem('clube_user', JSON.stringify(data));
-          if (view === 'relatorio' && !['admin', 'diretor'].includes(data.perfil) && !data.acesso_relatorios) {
-            irParaDashboard();
-          }
-          if (view === 'tatica' && data.perfil !== 'admin' && !data.acesso_tatica) {
-            irParaDashboard();
-          }
-          if (['admin', 'diplomas'].includes(view) && data.perfil !== 'admin') {
-            irParaDashboard();
-          }
-        }
-      });
     }
-  }, []);
-
-  useEffect(() => {
-    const handlePopState = () => {
-      if (user && user.perfil !== 'atleta' && view !== 'dashboard') {
-        setEventoSelecionado(null);
-        setView('dashboard');
-        localStorage.setItem('clube_view', 'dashboard');
-        localStorage.removeItem('clube_evento');
-      }
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [user, view]);
+  }, [user]);
 
   const fetchAtletas = async () => {
     const { data } = await supabase.from('atletas').select('*').order('nome');
@@ -93,43 +42,26 @@ export default function App() {
   };
 
   const irParaView = (novaView: ViewState) => {
-    if (view !== novaView) {
-      window.history.pushState({ page: novaView }, '');
-      setView(novaView);
-      localStorage.setItem('clube_view', novaView);
-    }
+    setEventoSelecionado(null);
+    setView(novaView);
   };
 
   const irParaDashboard = () => {
-    if (view !== 'dashboard') {
-      window.history.back();
-      setTimeout(() => {
-        setView('dashboard');
-        setEventoSelecionado(null);
-        localStorage.setItem('clube_view', 'dashboard');
-        localStorage.removeItem('clube_evento');
-      }, 50);
-    }
+    setEventoSelecionado(null);
+    setView('dashboard');
   };
 
   const selecionarEvento = (ev: Evento) => {
-    window.history.pushState({ page: 'evento' }, '');
     setEventoSelecionado(ev);
     setView('evento');
-    localStorage.setItem('clube_evento', JSON.stringify(ev));
-    localStorage.setItem('clube_view', 'evento');
   };
 
   const loginSucesso = (u: Utilizador) => {
     setUser(u);
-    localStorage.setItem('clube_user', JSON.stringify(u));
-
     if (u.perfil === 'atleta') {
       setView('atleta');
-      localStorage.setItem('clube_view', 'atleta');
     } else {
       setView('dashboard');
-      localStorage.setItem('clube_view', 'dashboard');
       fetchAtletas();
     }
   };
@@ -146,7 +78,13 @@ export default function App() {
   }
 
   const btnNavStyle = (ativo: boolean) => ({
-    background: ativo ? '#334155' : 'transparent', color: 'white', border: '1px solid #334155', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', fontSize: '0.85em'
+    background: ativo ? '#334155' : 'transparent',
+    color: 'white',
+    border: '1px solid #334155',
+    padding: '6px 12px',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    fontSize: '0.85em',
   });
 
   const podeVerRelatorios = ['admin', 'diretor'].includes(user.perfil) || user.acesso_relatorios;
@@ -155,13 +93,12 @@ export default function App() {
   return (
     <div style={{ fontFamily: 'system-ui, sans-serif', backgroundColor: '#f8fafc', minHeight: '100vh', fontSize: '0.95em' }}>
       <header className="no-print" style={{ position: 'sticky', top: 0, zIndex: 1000, backgroundColor: '#0f172a', padding: '10px 20px', color: 'white', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '15px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.3)' }}>
-        
         <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-          <img 
-            src="/logor.png" 
-            alt="Logo" 
-            style={{ height: '40px', width: 'auto', objectFit: 'contain' }} 
-            onError={(e) => e.currentTarget.style.display = 'none'} 
+          <img
+            src="/logor.png"
+            alt="Logo"
+            style={{ height: '40px', width: 'auto', objectFit: 'contain' }}
+            onError={(e) => (e.currentTarget.style.display = 'none')}
           />
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontWeight: 'bold', fontSize: '1.1em', lineHeight: '1.2', textTransform: 'uppercase' }}>Clube União Desportivo Leverense</span>

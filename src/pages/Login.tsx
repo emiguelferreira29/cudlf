@@ -34,7 +34,6 @@ export default function Login({ nomeClube, onLoginSuccess }: LoginProps) {
       return;
     }
 
-    // Regista a data e hora exatas deste acesso na base de dados
     await supabase.from('utilizadores').update({ ultimo_login: new Date().toISOString() }).eq('id', data.id);
 
     setCarregando(false);
@@ -45,7 +44,12 @@ export default function Login({ nomeClube, onLoginSuccess }: LoginProps) {
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', backgroundColor: '#0f172a' }}>
       <div style={{ backgroundColor: 'white', padding: '30px 25px', borderRadius: '12px', width: '100%', maxWidth: '380px', boxShadow: '0 10px 25px rgba(0,0,0,0.3)' }}>
         <div style={{ textAlign: 'center', marginBottom: '25px' }}>
-          <div style={{ fontSize: '2.5em', marginBottom: '10px' }}>⚽</div>
+          <img
+            src="/logor.png"
+            alt={nomeClube}
+            style={{ height: '75px', width: 'auto', objectFit: 'contain', marginBottom: '12px' }}
+            onError={(e) => (e.currentTarget.style.display = 'none')}
+          />
           <h2 style={{ margin: '0 0 6px 0', color: '#0f172a', fontSize: '1.4em' }}>{nomeClube}</h2>
           <p style={{ margin: 0, color: '#64748b', fontSize: '0.9em' }}>Inicie sessão na plataforma</p>
         </div>

@@ -1,8 +1,19 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../supabase';
 import type { Utilizador, Atleta, Evento } from '../types';
+import DialogoApp from '../components/DialogoApp';
 
 const PESO_POSICAO: Record<string, number> = { 'Guarda-Redes': 1, 'Defesa': 2, 'Médio': 3, 'Avançada': 4 };
+
+interface DialogoState {
+  aberto: boolean;
+  titulo: string;
+  mensagem: string;
+  tipo: 'alerta' | 'confirmacao';
+  textoConfirmar?: string;
+  corConfirmar?: string;
+  onConfirmar: () => void;
+}
 
 export default function Admin() {
   const [utilizadores, setUtilizadores] = useState<Utilizador[]>([]);
@@ -38,6 +49,49 @@ export default function Admin() {
   const [mesGerador, setMesGerador] = useState(new Date().getMonth() + 1);
   const [anoGerador, setAnoGerador] = useState(new Date().getFullYear());
   const [gerando, setGerando] = useState(false);
+
+  const [dialogo, setDialogo] = useState<DialogoState>({
+    aberto: false,
+    titulo: '',
+    mensagem: '',
+    tipo: 'alerta',
+    onConfirmar: () => {},
+  });
+
+  const fecharDialogo = () => setDialogo((prev) => ({ ...prev, aberto: false }));
+
+  const mostrarAlerta = (tituloMsg: string, mensagem: string, cor = '#2563eb') => {
+    setDialogo({
+      aberto: true,
+      titulo: tituloMsg,
+      mensagem,
+      tipo: 'alerta',
+      textoConfirmar: 'OK',
+      corConfirmar: cor,
+      onConfirmar: fecharDialogo,
+    });
+  };
+
+  const mostrarConfirmacao = (
+    tituloMsg: string,
+    mensagem: string,
+    acao: () => void,
+    textoConfirmar = 'Confirmar',
+    corConfirmar = '#dc2626'
+  ) => {
+    setDialogo({
+      aberto: true,
+      titulo: tituloMsg,
+      mensagem,
+      tipo: 'confirmacao',
+      textoConfirmar,
+      corConfirmar,
+      onConfirmar: () => {
+        fecharDialogo();
+        acao();
+      },
+    });
+  };
 
   useEffect(() => { carregarDados(); }, []);
   const carregarDados = () => { fetchUsers(); fetchAtletas(); fetchEventos(); };
@@ -85,13 +139,13 @@ export default function Admin() {
       const updateData: any = { username: usernameFinal };
       if (senhaFinal) updateData.senha = senhaFinal;
       const { error } = await supabase.from('utilizadores').update(updateData).eq('id', userExistente.id);
-      if (error) return alert('Erro ao atualizar: ' + error.message);
-      alert('Credenciais atualizadas com sucesso!');
+      if (error) return mostrarAlerta('Erro ao atualizar', error.message, '#dc2626');
+      mostrarAlerta('Credenciais Atualizadas', 'As credenciais de acesso foram atualizadas com sucesso.', '#10b981');
     } else {
-      if (!senhaFinal) return alert('Insira uma palavra-passe inicial.');
+      if (!senhaFinal) return mostrarAlerta('Palavra-passe em falta', 'Insira uma palavra-passe inicial.', '#f59e0b');
       const { error } = await supabase.from('utilizadores').insert([{ username: usernameFinal, senha: senhaFinal, perfil: 'atleta', nome: atletaAcesso.nome, atleta_id: atletaAcesso.id, acesso_relatorios: false, acesso_tatica: false }]);
-      if (error) return alert('Erro ao criar conta: ' + error.message);
-      alert('Acesso criado com sucesso!');
+      if (error) return mostrarAlerta('Erro ao criar conta', error.message, '#dc2626');
+      mostrarAlerta('Acesso Criado', 'A conta da atleta foi criada com sucesso.', '#10b981');
     }
     setAtletaAcesso(null); fetchUsers();
   };
@@ -109,11 +163,11 @@ export default function Admin() {
     
     if (editandoUser) {
       const { error } = await supabase.from('utilizadores').update(dados).eq('id', editandoUser);
-      if (error) alert('Erro: ' + error.message);
+      if (error) mostrarAlerta('Erro ao atualizar', error.message, '#dc2626');
     } else {
-      if (!novoUserSenha) return alert('Senha obrigatória para novos utilizadores');
+      if (!novoUserSenha) return mostrarAlerta('Senha obrigatória', 'Insira uma palavra-passe para novos utilizadores.', '#f59e0b');
       const { error } = await supabase.from('utilizadores').insert([dados]);
-      if (error) alert('Erro: ' + error.message);
+      if (error) mostrarAlerta('Erro ao criar', error.message, '#dc2626');
     }
     limparFormUser(); fetchUsers();
   };
@@ -138,7 +192,19 @@ export default function Admin() {
     setNovoUserAcessoTatica(false);
   };
 
-  const removerUser = async (id: string) => { if (window.confirm('Eliminar utilizador permanentemente?')) { await supabase.from('utilizadores').delete().eq('id', id); fetchUsers(); } };
+  const removerUser = (id: string) => {
+    mostrarConfirmacao(
+      'Eliminar Utilizador',
+      'Tem a certeza que pretende eliminar este utilizador permanentemente?',
+      async () => {
+        await supabase.from('utilizadores').delete().eq('id', id);
+        fetchUsers();
+      },
+      'Eliminar',
+      '#dc2626'
+    );
+  };
+
   const alternarAcessoRelatorio = async (id: string, estadoAtual: boolean) => { await supabase.from('utilizadores').update({ acesso_relatorios: !estadoAtual }).eq('id', id); fetchUsers(); };
   const alternarAcessoTatica = async (id: string, estadoAtual: boolean) => { await supabase.from('utilizadores').update({ acesso_tatica: !estadoAtual }).eq('id', id); fetchUsers(); };
 
@@ -147,7 +213,7 @@ export default function Admin() {
     if (fotoFile) {
       const fileExt = fotoFile.name.split('.').pop(); const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
       const { error: uploadError } = await supabase.storage.from('fotos').upload(fileName, fotoFile);
-      if (uploadError) { alert('Erro: ' + uploadError.message); setSalvandoAtleta(false); return; }
+      if (uploadError) { mostrarAlerta('Erro no carregamento da foto', uploadError.message, '#dc2626'); setSalvandoAtleta(false); return; }
       const { data: publicUrlData } = supabase.storage.from('fotos').getPublicUrl(fileName); urlFinal = publicUrlData.publicUrl;
     }
     const dados = { numero: novoNumero ? parseInt(novoNumero) : null, nome: novoNomeAtleta, nome_completo: novoNomeCompleto, posicao: novaPosicao, foto_url: urlFinal };
@@ -157,30 +223,70 @@ export default function Admin() {
   };
 
   const iniciarEdicaoAtleta = (a: Atleta) => { setEditandoAtleta(a.id); setNovoNumero(a.numero?.toString() || ''); setNovoNomeAtleta(a.nome); setNovoNomeCompleto(a.nome_completo || ''); setNovaPosicao(a.posicao); setNovaFoto(a.foto_url || ''); setFotoFile(null); };
-  const removerAtleta = async (id: string) => { if (window.confirm('Apagar atleta?')) { await supabase.from('atletas').delete().eq('id', id); fetchAtletas(); } };
+
+  const removerAtleta = (id: string) => {
+    mostrarConfirmacao(
+      'Remover Atleta',
+      'Tem a certeza que pretende apagar esta atleta do plantel?',
+      async () => {
+        await supabase.from('atletas').delete().eq('id', id);
+        fetchAtletas();
+      },
+      'Remover',
+      '#dc2626'
+    );
+  };
 
   const salvarEvento = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (novoTipo.includes('Jogo') && !novoAdversario.trim()) return alert('Indique o adversário.');
+    if (novoTipo.includes('Jogo') && !novoAdversario.trim()) return mostrarAlerta('Adversário em falta', 'Indique o nome do adversário.', '#f59e0b');
     const dados = { data: novaData, tipo: novoTipo, adversario: novoTipo.includes('Jogo') ? novoAdversario : null };
     if (editandoEvento) await supabase.from('eventos').update(dados).eq('id', editandoEvento);
     else await supabase.from('eventos').insert([dados]);
     setNovaData(''); setNovoAdversario(''); setNovoTipo('Treino'); setEditandoEvento(null); fetchEventos();
   };
-  const iniciarEdicaoEvento = (ev: Evento) => { setEditandoEvento(ev.id); setNovaData(ev.data); setNovoTipo(ev.tipo); setNovoAdversario(ev.adversario || ''); };
-  const removerEvento = async (id: string) => { if (window.confirm('Apagar evento?')) { await supabase.from('eventos').delete().eq('id', id); fetchEventos(); } };
 
-  const gerarEventosMensais = async (e: React.FormEvent) => {
+  const iniciarEdicaoEvento = (ev: Evento) => { setEditandoEvento(ev.id); setNovaData(ev.data); setNovoTipo(ev.tipo); setNovoAdversario(ev.adversario || ''); };
+
+  const removerEvento = (id: string) => {
+    mostrarConfirmacao(
+      'Remover Evento',
+      'Tem a certeza que pretende apagar este evento?',
+      async () => {
+        await supabase.from('eventos').delete().eq('id', id);
+        fetchEventos();
+      },
+      'Remover',
+      '#dc2626'
+    );
+  };
+
+  const gerarEventosMensais = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!window.confirm(`Gerar eventos para ${mesGerador}/${anoGerador}?`)) return;
-    setGerando(true); const novosEventos = []; const diasNoMes = new Date(anoGerador, mesGerador, 0).getDate();
-    for (let dia = 1; dia <= diasNoMes; dia++) {
-      const dataAtual = new Date(Date.UTC(anoGerador, mesGerador - 1, dia)); const diaSemana = dataAtual.getUTCDay(); const dataString = dataAtual.toISOString().split('T')[0];
-      if (diaSemana === 1 || diaSemana === 2 || diaSemana === 4) novosEventos.push({ data: dataString, tipo: 'Treino', adversario: null });
-      else if (diaSemana === 6) novosEventos.push({ data: dataString, tipo: 'Jogo (Oficial)', adversario: 'A Definir' });
-    }
-    if (novosEventos.length > 0) { await supabase.from('eventos').insert(novosEventos); alert('Criados!'); fetchEventos(); }
-    setGerando(false);
+    mostrarConfirmacao(
+      'Gerar Calendário Mensal',
+      `Criar automaticamente os treinos e jogos para ${mesGerador}/${anoGerador}?`,
+      async () => {
+        setGerando(true);
+        const novosEventos = [];
+        const diasNoMes = new Date(anoGerador, mesGerador, 0).getDate();
+        for (let dia = 1; dia <= diasNoMes; dia++) {
+          const dataAtual = new Date(Date.UTC(anoGerador, mesGerador - 1, dia));
+          const diaSemana = dataAtual.getUTCDay();
+          const dataString = dataAtual.toISOString().split('T')[0];
+          if (diaSemana === 1 || diaSemana === 2 || diaSemana === 4) novosEventos.push({ data: dataString, tipo: 'Treino', adversario: null });
+          else if (diaSemana === 6) novosEventos.push({ data: dataString, tipo: 'Jogo (Oficial)', adversario: 'A Definir' });
+        }
+        if (novosEventos.length > 0) {
+          await supabase.from('eventos').insert(novosEventos);
+          mostrarAlerta('Calendário Gerado', `Os eventos de ${mesGerador}/${anoGerador} foram criados com sucesso.`, '#10b981');
+          fetchEventos();
+        }
+        setGerando(false);
+      },
+      'Gerar Mês',
+      '#8b5cf6'
+    );
   };
 
   const inputStyle = { padding: '8px 10px', fontSize: '0.9em', border: '1px solid #cbd5e1', borderRadius: '4px', width: '100%', boxSizing: 'border-box' as const };
@@ -188,7 +294,17 @@ export default function Admin() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
-      
+      <DialogoApp
+        aberto={dialogo.aberto}
+        titulo={dialogo.titulo}
+        mensagem={dialogo.mensagem}
+        tipo={dialogo.tipo}
+        textoConfirmar={dialogo.textoConfirmar}
+        corConfirmar={dialogo.corConfirmar}
+        onConfirmar={dialogo.onConfirmar}
+        onCancelar={fecharDialogo}
+      />
+
       {atletaAcesso && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, padding: '20px' }}>
           <div style={{ backgroundColor: 'white', padding: '25px', borderRadius: '10px', maxWidth: '400px', width: '100%', boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
