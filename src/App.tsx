@@ -24,10 +24,33 @@ type ViewState =
   | 'tatica';
 
 export default function App() {
-  // Inicia sempre sem sessão para abrir na página de Login
-  const [user, setUser] = useState<Utilizador | null>(null);
-  const [eventoSelecionado, setEventoSelecionado] = useState<Evento | null>(null);
-  const [view, setView] = useState<ViewState>('login');
+  const [user, setUser] = useState<Utilizador | null>(() => {
+    const salvo = sessionStorage.getItem('clube_user');
+    try { return salvo ? JSON.parse(salvo) : null; } catch { return null; }
+  });
+
+  const [eventoSelecionado, setEventoSelecionado] = useState<Evento | null>(() => {
+    const salvo = sessionStorage.getItem('clube_evento');
+    try { return salvo ? JSON.parse(salvo) : null; } catch { return null; }
+  });
+
+  const [view, setView] = useState<ViewState>(() => {
+    const utilizadorSalvo = sessionStorage.getItem('clube_user');
+    const viewSalva = sessionStorage.getItem('clube_view') as ViewState;
+    const eventoSalvo = sessionStorage.getItem('clube_evento');
+
+    if (!utilizadorSalvo) return 'login';
+
+    try {
+      const u = JSON.parse(utilizadorSalvo);
+      if (u.perfil === 'atleta') return 'atleta';
+    } catch {}
+
+    if (viewSalva === 'evento' && eventoSalvo) return 'evento';
+    if (['dashboard', 'admin', 'relatorio', 'grelha', 'diplomas', 'tatica'].includes(viewSalva)) return viewSalva;
+    return 'dashboard';
+  });
+
   const [atletas, setAtletas] = useState<Atleta[]>([]);
 
   useEffect(() => {
@@ -44,24 +67,34 @@ export default function App() {
   const irParaView = (novaView: ViewState) => {
     setEventoSelecionado(null);
     setView(novaView);
+    sessionStorage.setItem('clube_view', novaView);
+    sessionStorage.removeItem('clube_evento');
   };
 
   const irParaDashboard = () => {
     setEventoSelecionado(null);
     setView('dashboard');
+    sessionStorage.setItem('clube_view', 'dashboard');
+    sessionStorage.removeItem('clube_evento');
   };
 
   const selecionarEvento = (ev: Evento) => {
     setEventoSelecionado(ev);
     setView('evento');
+    sessionStorage.setItem('clube_evento', JSON.stringify(ev));
+    sessionStorage.setItem('clube_view', 'evento');
   };
 
   const loginSucesso = (u: Utilizador) => {
     setUser(u);
+    sessionStorage.setItem('clube_user', JSON.stringify(u));
+
     if (u.perfil === 'atleta') {
       setView('atleta');
+      sessionStorage.setItem('clube_view', 'atleta');
     } else {
       setView('dashboard');
+      sessionStorage.setItem('clube_view', 'dashboard');
       fetchAtletas();
     }
   };
@@ -70,6 +103,7 @@ export default function App() {
     setUser(null);
     setEventoSelecionado(null);
     setView('login');
+    sessionStorage.clear();
     localStorage.clear();
   };
 
