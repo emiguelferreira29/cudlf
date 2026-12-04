@@ -1,18 +1,22 @@
 {
-    "name": "CUD Leverense - Gestão",
-    "short_name": "CUDL",
-    "description": "Plataforma de Avaliação de Atletas",
-    "start_url": "/",
-    "display": "standalone",
-    "background_color": "#0f172a",
-    "theme_color": "#0f172a",
-    "orientation": "portrait",
-    "icons": [
-      {
-        "src": "/logor.png",
-        "sizes": "192x192 512x512",
-        "type": "image/png",
-        "purpose": "any maskable"
-      }
-    ]
-  }
+  "name": "CUD Leverense - Sub-17 Feminino",
+  "short_name": "CUDL Sub-17",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#991b1b",
+  "theme_color": "#991b1b",
+  "icons": [
+    {
+      "src": "/logor.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logor.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
